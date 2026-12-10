@@ -47,26 +47,13 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     channels = (int)spec->channels;
     for (const auto &g : spec->gain) gainSteps.append(g.gainSteps);
     // Presented ranges (what the user sees in the UI, V/div) drive the
-    // suggested voltages: just below each range's full scale
-    // (0.85 * 4 divs * V/div), deduplicated via the covering walk.
+    // suggested voltages: one anchor per range, just below its full
+    // scale (0.85 * 4 divs * V/div). Every range is fitted at ~3.4 divs
+    // deflection from its own prompt instead of sharing a voltage with
+    // neighbours at 1.7/0.7 divs. Wider ranges additionally measure at
+    // the smaller anchors when inside the deflection window.
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
-    // Covering walk: anchor just below the full scale of the smallest
-    // not-yet-covered range, then advance past every range that voltage
-    // covers at >= kMinDeflectionDiv. The last range must be an anchor
-    // itself: stopping merely because a smaller voltage grazes it at
-    // ~0.7 divs would fit its gain on a short, tolerance-dominated
-    // deflection instead of near its own full scale (e.g. no prompt
-    // near 20 V for the ±20 V range).
-    for (int i = 0; i < (int)uiSteps.size();) {
-        const double v = kFullScaleFraction * 4.0 * uiSteps[i];
-        coveringVoltages.append(v);
-        ++i;
-        // Advance past ranges this voltage covers at fit quality, but
-        // never past the last range: it must anchor its own voltage
-        // near its full scale instead of being fitted from a ~0.7-div
-        // graze by the previous prompt.
-        while (i + 1 < (int)uiSteps.size() && std::abs(v) > kMinDeflectionDiv * uiSteps[i]) ++i;
-    }
+    for (double step : uiSteps) coveringVoltages.append(kFullScaleFraction * 4.0 * step);
     const int nG = (int)gainSteps.size();
     zeroPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     zeroRefPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
