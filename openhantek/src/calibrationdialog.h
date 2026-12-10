@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QMap>
+#include <QSet>
 #include <QPair>
 #include <QVector>
 
@@ -77,11 +78,13 @@ class CalibrationDialog : public QDialog {
     size_t stepIndex = 0;
     int pass = 0;                                    ///< 0 = first solve, 1 = iteration
     QMap<double, double> enteredVoltage;             ///< nominal -> user-entered actual volts
+    QSet<double> skippedVoltage;                     ///< nominal voltages the user cancelled
     QVector<QVector<double>> zeroIn;                 ///< [ch][gainId] pedestal-applied zero centre
     QVector<QVector<double>> gainPtIn;               ///< [ch][gainId] pedestal-applied centre at targetV
     QVector<QVector<double>> gainPtTarget;           ///< [ch][gainId] target volts of gain point
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
     QVector<QVector<int>> pointPass;                 ///< [ch][gainId] pass the gain point was measured in
+    QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
 
     int oldCal = 0;
