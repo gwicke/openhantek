@@ -20,8 +20,8 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
 
     auto *prompt = new QLabel(
         tr("Disconnect both inputs (or fit GND leads) and switch both channels to DC coupling.\n"
-           "The oscilloscope will temporarily use forced triggering at its most sensitive "
-           "setting, collect %1 grounded frames and compute the ADC zero pedestal.\n"
+           "With your current settings the oscilloscope will use forced triggering, "
+           "collect %1 grounded frames and compute the ADC zero pedestal.\n"
            "Nothing is written to the device until you confirm the result below.")
             .arg(16),
         this);

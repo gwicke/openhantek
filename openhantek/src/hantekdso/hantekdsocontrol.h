@@ -137,12 +137,18 @@ class HantekDsoControl : public QObject {
     bool calibrationWasSampling = false;
     /// Snapshot of user settings to restore after measurement.
     struct CalSavedSettings {
-        double gain[2] = {0, 0};
-        double offset[2] = {0, 0};
         unsigned recordLengthId = 0;
         Dso::TriggerMode triggerMode = Dso::TriggerMode::HARDWARE_SOFTWARE;
         bool wasSampling = false;
     } calSaved;
+    /// Candidate byte from per-channel raw-code medians at the *current*
+    /// configuration: each channel's ideal byte is
+    /// (centre - renderedZeroCode) with renderedZeroCode =
+    /// round(offsetReal*255); the shared byte is the max of the two
+    /// (the other channel clamps slightly, never biased positive).
+    /// calibrationRawCodes are raw device codes (pre-pedestal), so no
+    /// oldCal term may be added.
+    int calibrationCandidate(double centreCh1, double centreCh2) const;
     void calibrationCollectFrame(const std::vector<unsigned char> &rawData);
     void calibrationFinish();
 

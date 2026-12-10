@@ -417,7 +417,12 @@ get/set works, the device byte **persists across restart** (§7.2
 closed — it survives in the device), and the candidate is the
 grounded centre measured **relative to the currently applied
 byte** (`candidate = oldCal + centre − renderedZeroCode`, where
-renderedZeroCode is `offsetReal·255` at the measurement settings;
+renderedZeroCode is `offsetReal·255` at the *current* user
+settings (measurement never changes gain/offset/coupling — the
+raw-code zero is configuration-dependent, and transferring a
+centre measured at forced settings introduces several codes of
+error; the relative form must also not add `oldCal`, since the
+collected codes are raw pre-pedestal);
 a centre of ~135 with stock byte 5 rendered µV-near-zero, so the
 correct candidate stays ≈5 — absolute `centre−0x80` overshot to 7
 and worsened the offset to −50/−12 mV). §8.6 items
