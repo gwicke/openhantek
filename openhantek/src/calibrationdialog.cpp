@@ -50,10 +50,22 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     // suggested voltages: just below each range's full scale
     // (0.85 * 4 divs * V/div), deduplicated via the covering walk.
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
+    // Covering walk: anchor just below the full scale of the smallest
+    // not-yet-covered range, then advance past every range that voltage
+    // covers at >= kMinDeflectionDiv. The last range must be an anchor
+    // itself: stopping merely because a smaller voltage grazes it at
+    // ~0.7 divs would fit its gain on a short, tolerance-dominated
+    // deflection instead of near its own full scale (e.g. no prompt
+    // near 20 V for the ±20 V range).
     for (int i = 0; i < (int)uiSteps.size();) {
         const double v = kFullScaleFraction * 4.0 * uiSteps[i];
         coveringVoltages.append(v);
-        while (i < (int)uiSteps.size() && std::abs(v) > kMinDeflectionDiv * uiSteps[i]) ++i;
+        ++i;
+        // Advance past ranges this voltage covers at fit quality, but
+        // never past the last range: it must anchor its own voltage
+        // near its full scale instead of being fitted from a ~0.7-div
+        // graze by the previous prompt.
+        while (i + 1 < (int)uiSteps.size() && std::abs(v) > kMinDeflectionDiv * uiSteps[i]) ++i;
     }
     const int nG = (int)gainSteps.size();
     zeroPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
