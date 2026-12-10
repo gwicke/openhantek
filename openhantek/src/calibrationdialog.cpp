@@ -356,8 +356,8 @@ void CalibrationDialog::measureNextInGroup() {
     if (stepIndex >= (size_t)queue.size()) { presentGroup(); return; }
     const Point point = queue[stepIndex];
     configureForPoint(point);
-    for (int ch = 0; ch < channels; ++ch)
-        pointOffsetReal[ch][point.gainId] = dsoControl->getDeviceSettings()->voltage[ch].offsetReal;
+    // offsetReal is snapshotted in the control thread at measure time
+    // (see onFinished) — reading the settings struct here would race it.
     state = State::Measuring;
     stepOkButton->setEnabled(false);
     stepSkipButton->setEnabled(false);
@@ -435,12 +435,15 @@ void CalibrationDialog::onProgress(int framesDone, int framesTotal, double centr
                              .arg(centreCh1, 0, 'f', 2).arg(centreCh2, 0, 'f', 2));
 }
 
-void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2) {
+void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2, double offsetRealCh1,
+                                   double offsetRealCh2) {
     progressBar->setValue(progressBar->maximum());
     if (state != State::Measuring || stepIndex >= (size_t)queue.size()) return;
     const Point point = queue[stepIndex++];
     const int g = point.gainId;
     const double centres[2] = {centreCh1, centreCh2};
+    const double offsets[2] = {offsetRealCh1, offsetRealCh2};
+    for (int ch = 0; ch < channels; ++ch) pointOffsetReal[ch][g] = offsets[ch];
     for (int ch = 0; ch < channels; ++ch) {
         const double in = table[ch][g].first * pedBlock(centres[ch]) + table[ch][g].second;
         if (point.zero) zeroIn[ch][g] = in;

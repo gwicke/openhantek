@@ -47,7 +47,8 @@ class CalibrationDialog : public QDialog {
 
   private slots:
     void onProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int candidate);
-    void onFinished(int candidate, int oldCal, double centreCh1, double centreCh2);
+    void onFinished(int candidate, int oldCal, double centreCh1, double centreCh2,
+                    double offsetRealCh1, double offsetRealCh2);
     void onFailed(const QString &message);
     void onStoreClicked();
     void onStartClicked();

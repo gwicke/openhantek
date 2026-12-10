@@ -241,6 +241,18 @@ int HantekDsoControl::calibrationCandidate(double centreCh1, double centreCh2) c
 }
 
 void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> &rawData) {
+    // Discard the first frames after a (re)configuration: pending gain/offset
+    // commands flush at run() head, but captures already in flight still
+    // carry the previous analog configuration. Pooling them biases the
+    // trimmed mean, worst where consecutive configs differ most.
+    if (calibrationSettleFramesLeft > 0) {
+        --calibrationSettleFramesLeft;
+        return;
+    }
+    if (calibrationFramesDone == 0) {
+        for (unsigned ch = 0; ch < specification->channels && ch < 2; ++ch)
+            calibrationOffsetReal[ch] = controlsettings.voltage[ch].offsetReal;
+    }
     // 8-bit interleaved layout (DSO-2150 normal mode): channel c samples are
     // at rawData[channels-1-c + k*channels]. Rotation by trigger point does
     // not affect statistics, so no de-rotation here.
@@ -297,6 +309,7 @@ void HantekDsoControl::startCalibration(int frames) {
     calibrationRawCodes[1].clear();
     calibrationFramesDone = 0;
     calibrationFramesWanted = frames;
+    calibrationSettleFramesLeft = 2;
     calibrationActive = true;
 
     enableSampling(true);
@@ -322,6 +335,7 @@ void HantekDsoControl::measureCalibrationPoint(int frames) {
     calibrationRawCodes[1].clear();
     calibrationFramesDone = 0;
     calibrationFramesWanted = frames;
+    calibrationSettleFramesLeft = 2;
     calibrationActive = true;
     enableSampling(true);
 }
@@ -345,7 +359,7 @@ void HantekDsoControl::calibrationFinish() {
     setTriggerMode(calSaved.triggerMode);
     if (calibrationWasSampling) enableSampling(true);
 
-    emit calibrationFinished(candidate, oldCal, c1, c2);
+    emit calibrationFinished(candidate, oldCal, c1, c2, calibrationOffsetReal[0], calibrationOffsetReal[1]);
 }
 
 void HantekDsoControl::cancelCalibration() {
