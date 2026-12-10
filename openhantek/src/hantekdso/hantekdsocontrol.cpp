@@ -557,6 +557,12 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
                     gainID < controlsettings.gainCalibration[channel].size()) {
                     const auto &[a, b] = controlsettings.gainCalibration[channel][gainID];
                     dataBuf = a * dataBuf + b;
+                    static thread_local int shownForGain = -1;
+                    if ((int)gainID != shownForGain) {
+                        shownForGain = (int)gainID;
+                        qDebug() << "calib apply ch" << channel << "gainID" << gainID << "a" << a << "b" << b
+                                 << "offsetReal" << offset << "gainStep" << gainStep;
+                    }
                 }
                 dataBuf -= shiftDataBuf;
                 result.data[channel][pos] = (dataBuf / limit - offset) * gainStep;
