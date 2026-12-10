@@ -2,6 +2,7 @@
 
 #include "calibrationdialog.h"
 #include "hantekdsocontrol.h"
+#include "settings.h"
 
 #include <QLabel>
 #include <QMessageBox>
@@ -9,8 +10,9 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, QWidget *parent)
-    : QDialog(parent), dsoControl(dsoControl) {
+CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *settings, const QString &unitKey,
+                                     QWidget *parent)
+    : QDialog(parent), dsoControl(dsoControl), settings(settings), unitKey(unitKey) {
     setWindowTitle(tr("Calibrate DSO-2150 zero offset"));
     setModal(true);
 
@@ -142,6 +144,7 @@ void CalibrationDialog::onStoreClicked() {
         statusLabel->setText(tr("Calibration %1 stored and verified.").arg(candidate));
         resultLabel->setText(tr("Stored: %1 (was %2)").arg(candidate).arg(oldCal));
         oldCal = candidate;
+        if (settings) settings->setCalibrationFor(unitKey, candidate);
         storeButton->setEnabled(false);
     } else {
         statusLabel->setText(tr("Storing the calibration failed; the device value was not changed."));

@@ -271,7 +271,13 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
     if (spec->supportsCalibration)
         ui->actionCalibration->setIcon(iconFont->icon(fa::adjust));
     connect(ui->actionCalibration, &QAction::triggered, [this, dsoControl]() {
-        CalibrationDialog dialog(dsoControl, this);
+        const QString serial = dsoControl->getDevice()->getSerialString();
+        const QString unitKey = serial.isEmpty()
+                                     ? QString("unmanaged-%1-%2")
+                                           .arg(QString::fromStdString(dsoControl->getDevice()->getModel()->name),
+                                                QString::number(dsoControl->getDevice()->getUniqueUSBDeviceID()))
+                                     : serial;
+        CalibrationDialog dialog(dsoControl, mSettings, unitKey, this);
         dialog.exec();
     });
 

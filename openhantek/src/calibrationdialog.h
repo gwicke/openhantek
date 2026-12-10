@@ -4,6 +4,7 @@
 
 #include <QDialog>
 
+class DsoSettings;
 class HantekDsoControl;
 class QLabel;
 class QProgressBar;
@@ -20,7 +21,9 @@ class CalibrationDialog : public QDialog {
     Q_OBJECT
 
   public:
-    explicit CalibrationDialog(HantekDsoControl *dsoControl, QWidget *parent = nullptr);
+    /// \param unitKey Per-unit settings key (serial, or labelled port-path fallback).
+    explicit CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *settings, const QString &unitKey,
+                               QWidget *parent = nullptr);
     ~CalibrationDialog() override;
 
   protected:
@@ -34,6 +37,8 @@ class CalibrationDialog : public QDialog {
 
   private:
     HantekDsoControl *dsoControl;
+    DsoSettings *settings;
+    QString unitKey;
 
     QLabel *statusLabel;
     QLabel *resultLabel;

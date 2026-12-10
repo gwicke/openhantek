@@ -33,6 +33,13 @@ class DsoSettings {
     /// \brief Save the settings to the harddisk.
     void save();
 
+    /// \brief Last calibration stored for a unit, keyed by serial number
+    /// (or a labelled port-path fallback key when no serial exists).
+    /// Returns -1 when nothing is stored for \a key.
+    int calibrationFor(const QString &key) const;
+    /// \brief Remember a calibration stored on the device for \a key.
+    void setCalibrationFor(const QString &key, int value);
+
   private:
     std::unique_ptr<QSettings> store = std::unique_ptr<QSettings>(new QSettings);
 };

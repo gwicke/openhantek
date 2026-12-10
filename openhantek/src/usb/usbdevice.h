@@ -137,6 +137,16 @@ class USBDevice : public QObject {
     /// \brief Get the oscilloscope model.
     /// \return The ::Model of the connected Hantek DSO.
     inline const DSOModel *getModel() const { return model; }
+
+    /// \brief USB serial-number string (iSerialNumber), read after the
+    /// device is opened (i.e. after firmware upload/re-enumeration).
+    /// Empty if the descriptor has none.
+    QString getSerialString() const {
+        if (!handle || descriptor.iSerialNumber == 0) return QString();
+        unsigned char buffer[128];
+        int ret = libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber, buffer, sizeof(buffer));
+        return ret > 0 ? QString::fromLatin1(reinterpret_cast<const char *>(buffer), ret).trimmed() : QString();
+    }
     /**
      * Usually a maximaum packet length for in and outgoing packets is determined
      * by the underlying implementation and usb specification. E.g. the roll buffer

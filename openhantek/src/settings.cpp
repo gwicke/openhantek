@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QDebug>
+#include <QDateTime>
 #include <QSettings>
 
 #include "settings.h"
@@ -312,4 +313,16 @@ void DsoSettings::save() {
     store->setValue("geometry", mainWindowGeometry);
     store->setValue("state", mainWindowState);
     store->endGroup();
+}
+
+int DsoSettings::calibrationFor(const QString &key) const {
+    if (key.isEmpty()) return -1;
+    return store->value(QString("calibration/%1/value").arg(key), -1).toInt();
+}
+
+void DsoSettings::setCalibrationFor(const QString &key, int value) {
+    if (key.isEmpty()) return;
+    store->setValue(QString("calibration/%1/value").arg(key), value);
+    store->setValue(QString("calibration/%1/date").arg(key), QDateTime::currentDateTime().toString(Qt::ISODate));
+    store->sync();
 }
