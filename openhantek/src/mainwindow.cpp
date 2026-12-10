@@ -293,7 +293,7 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
     ui->actionCalibration->setEnabled(spec->supportsCalibration);
     if (spec->supportsCalibration)
         ui->actionCalibration->setIcon(iconFont->icon(fa::adjust));
-    connect(ui->actionCalibration, &QAction::triggered, [this, dsoControl]() {
+    connect(ui->actionCalibration, &QAction::triggered, [this, dsoControl, spec]() {
         const QString serial = dsoControl->getDevice()->getSerialString();
         const QString unitKey = serial.isEmpty()
                                      ? QString("unmanaged-%1-%2")
