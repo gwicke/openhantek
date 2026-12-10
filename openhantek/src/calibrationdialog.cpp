@@ -3,11 +3,14 @@
 #include "calibrationdialog.h"
 #include "controlsettings.h"
 #include "hantekdsocontrol.h"
-#include "settings.h"
 #include "dsomodel.h"
+#include "settings.h"
 #include "usb/usbdevice.h"
+#include "utils/printutils.h"
+#include "viewconstants.h"
 
-#include <QInputDialog>
+#include <QDoubleSpinBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QProgressBar>
@@ -19,12 +22,13 @@
 namespace {
 constexpr int kFrames = 16;
 /// A range "supports" a voltage when the deflection is between these
-/// bounds (in divisions): enough signal to fit gain, not so much that
-/// the point sits on the rails.
+/// bounds (divisions): enough signal to fit gain, not on the rails
+/// (half-screen = 4 divs).
 constexpr double kMinDeflectionDiv = 0.5;
 constexpr double kMaxDeflectionDiv = 3.5;
-/// Nominal anchor deflection (divs) used to generate covering voltages.
-constexpr double kAnchorDeflectionDiv = 3.4;
+/// Covering voltages sit just below the full scale of the first range
+/// they calibrate: this fraction of that range's 4-div half-screen span.
+constexpr double kFullScaleFraction = 0.85;
 } // namespace
 
 CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *settings, const QString &unitKey,
@@ -36,39 +40,55 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     const auto *spec = dsoControl->getDevice()->getModel()->spec();
     channels = (int)spec->channels;
     for (const auto &g : spec->gain) gainSteps.append(g.gainSteps);
-    // Covering voltages derived from the range table: start at the
-    // smallest range, anchor at kAnchorDeflectionDiv; each next voltage
-    // is anchored on the smallest range not covered by the previous one.
-    // For the 2150 (0.08..40 V/div) this yields {0.272, 2.72, 27.2, 136} V, partitioning
-    // all 9 ranges with no overlaps missed and no sub-division deflections.
-    for (int g = 0; g < (int)gainSteps.size();) {
-        const double v = kAnchorDeflectionDiv * gainSteps[g];
+    // Presented ranges (what the user sees in the UI, V/div) drive the
+    // suggested voltages: just below each range's full scale
+    // (0.85 * 4 divs * V/div), deduplicated via the covering walk.
+    const std::vector<double> &uiSteps = settings->scope.gainSteps;
+    for (int i = 0; i < (int)uiSteps.size();) {
+        const double v = kFullScaleFraction * 4.0 * uiSteps[i];
         coveringVoltages.append(v);
-        while (g < (int)gainSteps.size() && std::abs(v) > kMinDeflectionDiv * gainSteps[g]) ++g;
+        while (i < (int)uiSteps.size() && std::abs(v) > kMinDeflectionDiv * uiSteps[i]) ++i;
     }
     const int nG = (int)gainSteps.size();
     zeroIn = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     gainPtIn = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     gainPtTarget = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     pointOffsetReal = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
-    pointPass = QVector<QVector<int>>(channels, QVector<int>(nG, -1));
     table = QVector<QVector<QPair<double, double>>>(channels, QVector<QPair<double, double>>(nG, qMakePair(1.0, 0.0)));
     extrapolated = QVector<QVector<bool>>(channels, QVector<bool>(nG, false));
     for (int ch = 0; ch < channels; ++ch)
-        for (int g = 0; g < nG; ++g) table[ch][g] = settings ? settings->gainCalibrationFor(unitKey, ch, g) : qMakePair(1.0, 0.0);
+        for (int g = 0; g < nG; ++g)
+            table[ch][g] = settings ? settings->gainCalibrationFor(unitKey, ch, g) : qMakePair(1.0, 0.0);
 
     auto *layout = new QVBoxLayout(this);
     auto *prompt = new QLabel(
-        tr("Per-range calibration runs in two iterations. It will, per range: measure the grounded "
-           "zero, then ask you to dial in a known DC voltage (covering several ranges at once) and "
-           "measure it. Enter the exact voltage shown by your multimeter when prompted.\n"
-           "The oscilloscope's own calibration byte is not changed; all corrections are host-side."),
+        tr("Per-range calibration, two iterations. Every step shows what to prepare first; "
+           "nothing is measured until you press OK. The oscilloscope's own calibration byte "
+           "is not changed — all corrections are host-side, per channel and range."),
         this);
     prompt->setWordWrap(true);
     layout->addWidget(prompt);
 
-    startButton = new QPushButton(tr("Start calibration"), this);
-    layout->addWidget(startButton);
+    stepLabel = new QLabel(this);
+    stepLabel->setWordWrap(true);
+    layout->addWidget(stepLabel);
+
+    voltageEdit = new QDoubleSpinBox(this);
+    voltageEdit->setDecimals(4);
+    voltageEdit->setRange(-160.0, 160.0);
+    voltageEdit->setSuffix(tr(" V"));
+    voltageEdit->hide();
+    layout->addWidget(voltageEdit);
+
+    auto *stepRow = new QHBoxLayout;
+    stepOkButton = new QPushButton(tr("OK — measure"), this);
+    stepOkButton->setEnabled(false);
+    stepSkipButton = new QPushButton(tr("Skip this voltage"), this);
+    stepSkipButton->setEnabled(false);
+    stepRow->addWidget(stepOkButton);
+    stepRow->addWidget(stepSkipButton);
+    stepRow->addStretch();
+    layout->addLayout(stepRow);
 
     statusLabel = new QLabel(tr("Device byte (shared, untouched): %1").arg(dsoControl->getCalDataCached()), this);
     layout->addWidget(statusLabel);
@@ -83,6 +103,8 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     layout->addWidget(resultLabel);
 
     auto *buttonRow = new QHBoxLayout;
+    startButton = new QPushButton(tr("Start calibration"), this);
+    buttonRow->addWidget(startButton);
     restoreButton = new QPushButton(tr("Restore previous (device byte)"), this);
     restoreButton->setEnabled(settings && settings->calibrationFor(unitKey) >= 0);
     buttonRow->addWidget(restoreButton);
@@ -97,11 +119,13 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(dsoControl, &HantekDsoControl::calibrationFinished, this, &CalibrationDialog::onFinished);
     connect(dsoControl, &HantekDsoControl::calibrationFailed, this, &CalibrationDialog::onFailed);
     connect(startButton, &QPushButton::clicked, this, &CalibrationDialog::onStartClicked);
+    connect(stepOkButton, &QPushButton::clicked, this, &CalibrationDialog::onStepOk);
+    connect(stepSkipButton, &QPushButton::clicked, this, &CalibrationDialog::onStepSkip);
     connect(restoreButton, &QPushButton::clicked, this, &CalibrationDialog::onRestoreClicked);
     connect(storeButton, &QPushButton::clicked, this, &CalibrationDialog::onStoreClicked);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
 
-    statusLabel->setText(tr("Ready — press “Start calibration” when both inputs are grounded (DC coupling)."));
+    statusLabel->setText(tr("Ready — press “Start calibration”, then follow the step instructions."));
     startButton->setFocus();
 }
 
@@ -109,13 +133,27 @@ CalibrationDialog::~CalibrationDialog() {
     disconnect(dsoControl, &HantekDsoControl::calibrationProgress, this, &CalibrationDialog::onProgress);
     disconnect(dsoControl, &HantekDsoControl::calibrationFinished, this, &CalibrationDialog::onFinished);
     disconnect(dsoControl, &HantekDsoControl::calibrationFailed, this, &CalibrationDialog::onFailed);
-    if (measuring) dsoControl->cancelCalibration();
+    if (state == State::Measuring) dsoControl->cancelCalibration();
 }
 
 void CalibrationDialog::reject() {
-    if (measuring) dsoControl->cancelCalibration();
-    measuring = false;
+    if (state == State::Measuring) dsoControl->cancelCalibration();
+    state = State::Idle;
     QDialog::reject();
+}
+
+QString CalibrationDialog::rangeLabel(int gainId) const {
+    const double uiStep = gainId < (int)settings->scope.gainSteps.size()
+                              ? settings->scope.gainSteps[gainId]
+                              : gainSteps[gainId];
+    return tr("±%1 range").arg(valueToString(uiStep * DIVS_VOLTAGE / 2.0, UNIT_VOLTS, 0));
+}
+
+QString CalibrationDialog::formatVolts(double v) {
+    const double a = std::abs(v);
+    if (a > 0 && a < 0.001) return tr("%1 mV").arg(v * 1000.0, 0, 'f', 1);
+    if (a > 0 && a < 1.0) return tr("%1 mV").arg(v * 1000.0, 0, 'f', 0);
+    return tr("%1 V").arg(v, 0, 'f', 3);
 }
 
 double CalibrationDialog::pedBlock(double rawCentre) const {
@@ -134,11 +172,12 @@ void CalibrationDialog::buildQueue() {
     queue.clear();
     const int nG = (int)gainSteps.size();
     for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
+    const std::vector<double> &uiSteps = settings->scope.gainSteps;
     for (double v : coveringVoltages) {
         if (skippedVoltage.contains(v)) continue;
         const double effV = enteredVoltage.value(v, v);
-        for (int g = 0; g < nG; ++g) {
-            const double divs = std::abs(effV) / gainSteps[g];
+        for (int g = 0; g < nG && g < (int)uiSteps.size(); ++g) {
+            const double divs = std::abs(effV) / uiSteps[g];
             if (divs >= kMinDeflectionDiv && divs <= kMaxDeflectionDiv) queue.append({g, v, false});
         }
     }
@@ -146,10 +185,6 @@ void CalibrationDialog::buildQueue() {
 }
 
 void CalibrationDialog::configureForPoint(const Point &point) {
-    auto invoke = [this](void (HantekDsoControl::*fn)(int), int arg) {
-        QMetaObject::invokeMethod(dsoControl, [this, fn, arg]() { (dsoControl->*fn)(arg); }, Qt::BlockingQueuedConnection);
-    };
-    (void)invoke;
     QMetaObject::invokeMethod(
         dsoControl,
         [this, point]() {
@@ -164,9 +199,6 @@ void CalibrationDialog::configureForPoint(const Point &point) {
 }
 
 void CalibrationDialog::solveFromPoints() {
-    // Points were collected with the *previous* table already applied in
-    // convertRawDataToSamples, so measured centres are post-correction
-    // codes. Solve the composite directly: want a'*in + b' == ideal.
     for (int ch = 0; ch < channels; ++ch) {
         for (int g = 0; g < gainSteps.size(); ++g) extrapolated[ch][g] = false;
         QVector<bool> hasGain(gainSteps.size(), false);
@@ -184,9 +216,6 @@ void CalibrationDialog::solveFromPoints() {
                 else table[ch][g] = qMakePair(1.0, zIdeal - zIn);
             }
         }
-        // Down-extrapolation: ranges without a gain point inherit the
-        // nearest larger measured range's gain (zero term stays
-        // range-local). Marked in the summary as "(extrapolated)".
         int nextMeasured = -1;
         for (int g = gainSteps.size() - 1; g >= 0; --g) {
             if (hasGain[g]) nextMeasured = g;
@@ -215,8 +244,9 @@ QString CalibrationDialog::summaryText() const {
         out += tr("CH%1:").arg(ch + 1);
         for (int g = 0; g < gainSteps.size(); ++g) {
             const auto &[a, b] = table[ch][g];
-            out += tr(" %1V/div a=%2 b=%3%4;")
-                         .arg(gainSteps[g]).arg(a, 0, 'f', 4).arg(b, 0, 'f', 2)
+            out += tr(" %1 a=%2 b=%3%4;")
+                         .arg(rangeLabel(g))
+                         .arg(a, 0, 'f', 4).arg(b, 0, 'f', 2)
                          .arg(extrapolated[ch][g] ? tr(" (extrapolated)") : QString());
         }
         out += "\n";
@@ -224,21 +254,28 @@ QString CalibrationDialog::summaryText() const {
     return out;
 }
 
-void CalibrationDialog::advanceStep() {
+/// Present the next step's prep instructions and wait for OK. Touches
+/// nothing on the device.
+void CalibrationDialog::presentStep() {
+    stepOkButton->setEnabled(false);
+    stepSkipButton->setEnabled(false);
+    voltageEdit->hide();
+
     if (stepIndex >= (size_t)queue.size()) {
         solveFromPoints();
         installTable();
         if (pass == 0) {
             pass = 1;
-            statusLabel->setText(tr("Iteration 1 complete; re-measuring to close gain/offset residuals…"));
             buildQueue();
-            advanceStep();
-            return;
+            statusLabel->setText(tr("Iteration 1 solved and installed. Iteration 2 re-measures "
+                                    "everything to close gain/offset residuals."));
+            if (!queue.isEmpty()) { presentStep(); return; }
         }
+        state = State::Done;
         procedureDone = true;
-        measuring = false;
-        statusLabel->setText(tr("Measurement complete — nothing stored yet."));
+        statusLabel->setText(tr("Measurement complete — nothing stored yet. Review, then store."));
         resultLabel->setText(summaryText());
+        stepLabel->setText(tr("All steps done."));
         storeButton->setEnabled(true);
         startButton->setEnabled(true);
         storeButton->setFocus();
@@ -246,63 +283,95 @@ void CalibrationDialog::advanceStep() {
     }
 
     const Point &point = queue[stepIndex];
-    configureForPoint(point);
+    const double uiStep = (point.gainId < (int)settings->scope.gainSteps.size() ? settings->scope.gainSteps[point.gainId] : gainSteps[point.gainId]);
+    progressBar->setValue(0);
 
-    if (!point.zero && !enteredVoltage.contains(point.targetV) && !skippedVoltage.contains(point.targetV)) {
-        // Pre-filled with the nominal voltage; edit to the exact
-        // multimeter reading, or Cancel to skip this voltage entirely
-        // (its ranges then keep zero-only correction + extrapolation).
-        bool ok = false;
-        const double v = QInputDialog::getDouble(
-            this, tr("Calibration voltage"),
-            tr("Dial in approx. %1 V DC on both channels. Enter the exact value your "
-               "multimeter shows at the scope input, or Cancel to skip this voltage:")
-                .arg(point.targetV),
-            point.targetV, -160.0, 160.0, 4, &ok);
-        if (!ok) {
-            skippedVoltage.insert(point.targetV);
-            // Drop the rest of this voltage's block from the queue.
-            while (stepIndex < queue.size() && !queue[stepIndex].zero &&
-                   queue[stepIndex].targetV == point.targetV)
-                ++stepIndex;
-            advanceStep();
-            return;
-        }
-        enteredVoltage[point.targetV] = v;
-        // The entered value may differ from nominal: only run ranges
-        // whose deflection window actually supports it.
-        {
-            QVector<Point> kept;
-            for (size_t i = stepIndex; i < queue.size(); ++i) {
-                const Point &q = queue[i];
-                if (!q.zero && q.targetV == point.targetV) {
-                    const double divs = std::abs(v) / gainSteps[q.gainId];
-                    if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
-                }
-                kept.append(q);
-            }
-            queue.resize(stepIndex);
-            queue.append(kept);
-        }
+    if (point.zero) {
+        stepLabel->setText(
+            tr("Pass %1, step %2/%3 — %4:\n"
+               "Prepare: disconnect both inputs (or fit GND leads), coupling DC.\n"
+               "Then press OK; the scope will switch to this range and measure the grounded zero.")
+                .arg(pass + 1).arg(stepIndex + 1).arg(queue.size()).arg(rangeLabel(point.gainId)));
+    } else if (enteredVoltage.contains(point.targetV)) {
+        stepLabel->setText(
+            tr("Pass %1, step %2/%3 — %4:\n"
+               "Prepare: keep %5 applied on both channels (already dialled in).\n"
+               "Then press OK to measure this range at that voltage.")
+                .arg(pass + 1).arg(stepIndex + 1).arg(queue.size()).arg(rangeLabel(point.gainId))
+                .arg(formatVolts(enteredVoltage[point.targetV])));
+    } else {
+        stepLabel->setText(
+            tr("Pass %1, step %2/%3 — %4:\n"
+               "Prepare: dial in approx. %5 DC on both channels (just below this range's "
+               "full scale, ±%6) and check it on your multimeter at the scope input.\n"
+               "Enter the exact measured voltage below (pre-filled with the suggestion), "
+               "then press OK — or Skip this voltage to leave its ranges uncalibrated for gain.")
+                .arg(pass + 1).arg(stepIndex + 1).arg(queue.size()).arg(rangeLabel(point.gainId))
+                .arg(formatVolts(point.targetV)).arg(formatVolts(uiStep * 4.0)));
+        voltageEdit->setValue(point.targetV);
+        voltageEdit->setFocus();
+        voltageEdit->show();
+        stepSkipButton->setEnabled(true);
     }
-    if (!point.zero && skippedVoltage.contains(point.targetV)) { advanceStep(); return; }
+    state = State::AwaitingOk;
+    stepOkButton->setEnabled(true);
+    stepOkButton->setFocus();
+}
 
+void CalibrationDialog::onStepOk() {
+    if (state != State::AwaitingOk || stepIndex >= (size_t)queue.size()) return;
+    Point point = queue[stepIndex];
+
+    if (!point.zero && !enteredVoltage.contains(point.targetV)) {
+        const double v = voltageEdit->value();
+        enteredVoltage[point.targetV] = v;
+        // Only run ranges whose deflection window supports the exact value.
+        const std::vector<double> &uiSteps = settings->scope.gainSteps;
+        QVector<Point> kept;
+        for (size_t i = stepIndex; i < queue.size(); ++i) {
+            const Point &q = queue[i];
+            if (!q.zero && q.targetV == point.targetV) {
+                const double divs = std::abs(v) / (q.gainId < (int)uiSteps.size() ? uiSteps[q.gainId] : gainSteps[q.gainId]);
+                if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
+            }
+            kept.append(q);
+        }
+        queue.resize(stepIndex);
+        queue.append(kept);
+        if (queue.isEmpty() || stepIndex >= (size_t)queue.size()) { presentStep(); return; }
+        point = queue[stepIndex];
+        if (!point.zero && skippedVoltage.contains(point.targetV)) { ++stepIndex; presentStep(); return; }
+    }
+
+    configureForPoint(point);
     for (int ch = 0; ch < channels; ++ch)
         pointOffsetReal[ch][point.gainId] = dsoControl->getDeviceSettings()->voltage[ch].offsetReal;
 
-    statusLabel->setText(point.zero
-                             ? tr("Pass %1 — %2 V/div: measuring grounded zero…").arg(pass + 1).arg(gainSteps[point.gainId])
-                             : tr("Pass %1 — %2 V/div: measuring %3 V…")
-                                   .arg(pass + 1).arg(gainSteps[point.gainId]).arg(enteredVoltage[point.targetV]));
-    measuring = true;
+    state = State::Measuring;
+    stepOkButton->setEnabled(false);
+    stepSkipButton->setEnabled(false);
+    voltageEdit->hide();
+    statusLabel->setText(tr("Measuring…"));
     QMetaObject::invokeMethod(dsoControl, "measureCalibrationPoint", Qt::QueuedConnection, Q_ARG(int, kFrames));
 }
 
+void CalibrationDialog::onStepSkip() {
+    if (state != State::AwaitingOk || stepIndex >= (size_t)queue.size()) return;
+    const Point &point = queue[stepIndex];
+    if (point.zero) return;
+    skippedVoltage.insert(point.targetV);
+    // Drop this voltage's remaining queued points; present the next step
+    // (which waits for OK again — skipping never auto-starts anything).
+    while (stepIndex < queue.size() && !queue[stepIndex].zero &&
+           queue[stepIndex].targetV == point.targetV)
+        ++stepIndex;
+    presentStep();
+}
+
 void CalibrationDialog::onStartClicked() {
-    if (measuring) return;
+    if (state == State::Measuring || state == State::AwaitingOk) return;
     procedureDone = false;
     pass = 0;
-    stepIndex = 0;
     enteredVoltage.clear();
     skippedVoltage.clear();
     const int nG = (int)gainSteps.size();
@@ -312,14 +381,12 @@ void CalibrationDialog::onStartClicked() {
             gainPtIn[ch][g] = std::nan("");
             gainPtTarget[ch][g] = std::nan("");
             pointOffsetReal[ch][g] = std::nan("");
-            pointPass[ch][g] = -1;
             extrapolated[ch][g] = false;
         }
-    buildQueue(); // zeros first, then one block per nominal covering voltage
+    buildQueue();
     startButton->setEnabled(false);
     storeButton->setEnabled(false);
-    measuring = true;
-    advanceStep();
+    presentStep();
 }
 
 void CalibrationDialog::onProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int) {
@@ -332,26 +399,24 @@ void CalibrationDialog::onProgress(int framesDone, int framesTotal, double centr
 
 void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2) {
     progressBar->setValue(progressBar->maximum());
-    if (!procedureDone && stepIndex < (size_t)queue.size()) {
-        const Point &point = queue[stepIndex++];
-        const int g = point.gainId;
-        const double centres[2] = {centreCh1, centreCh2};
-        for (int ch = 0; ch < channels; ++ch) {
-            // Centres are raw device codes. Map them through the
-            // pedestal block and the table installed during this pass
-            // (identity on pass 0) into the solver's input space.
-            const double in = table[ch][g].first * pedBlock(centres[ch]) + table[ch][g].second;
-            if (point.zero) zeroIn[ch][g] = in;
-            else { gainPtIn[ch][g] = in; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; pointPass[ch][g] = pass; }
-        }
-        advanceStep();
+    if (state != State::Measuring || stepIndex >= (size_t)queue.size()) return;
+    const Point point = queue[stepIndex++];
+    const int g = point.gainId;
+    const double centres[2] = {centreCh1, centreCh2};
+    for (int ch = 0; ch < channels; ++ch) {
+        const double in = table[ch][g].first * pedBlock(centres[ch]) + table[ch][g].second;
+        if (point.zero) zeroIn[ch][g] = in;
+        else { gainPtIn[ch][g] = in; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
+    presentStep();
 }
 
 void CalibrationDialog::onFailed(const QString &message) {
-    measuring = false;
+    state = State::Idle;
     statusLabel->setText(message);
     resultLabel->clear();
+    stepOkButton->setEnabled(false);
+    stepSkipButton->setEnabled(false);
     storeButton->setEnabled(false);
     startButton->setEnabled(true);
 }

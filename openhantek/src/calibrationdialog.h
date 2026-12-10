@@ -11,6 +11,7 @@
 class DsoSettings;
 class HantekDsoControl;
 class QLabel;
+class QDoubleSpinBox;
 class QProgressBar;
 class QPushButton;
 
@@ -24,6 +25,11 @@ class QPushButton;
 ///    of ranges, solved in double code units, iterated twice
 ///    (gain -> offset -> gain feedback), stored only on explicit
 ///    confirmation. The device byte is never written by this flow.
+///
+/// Manual gating: every step first shows prep instructions and waits
+/// for the user to press OK (measure) or Skip (voltage steps). Nothing
+/// reconfigures the device or starts a measurement until OK is pressed;
+/// finishing/skipping a step only presents the next step's instructions.
 class CalibrationDialog : public QDialog {
     Q_OBJECT
 
@@ -43,52 +49,61 @@ class CalibrationDialog : public QDialog {
     void onStoreClicked();
     void onStartClicked();
     void onRestoreClicked();
+    void onStepOk();
+    void onStepSkip();
 
   private:
     struct Point {
         int gainId = 0;
-        double targetV = 0.0; ///< 0 = grounded zero point
+        double targetV = 0.0; ///< nominal volts; 0 = grounded zero point
         bool zero = true;
     };
 
+    enum class State { Idle, AwaitingOk, Measuring, Done };
+
     void buildQueue();
-    void advanceStep();
+    void presentStep();
+    void solveFromPoints();
+    void installTable();
     void configureForPoint(const Point &point);
     double idealCode(int channel, int gainId, double volts) const;
     double pedBlock(double rawCentre) const;
-    void solveFromPoints();
-    void installTable();
     QString summaryText() const;
+    static QString formatVolts(double v);
+    QString rangeLabel(int gainId) const;
 
     HantekDsoControl *dsoControl;
     DsoSettings *settings;
     QString unitKey;
 
+    QLabel *stepLabel;
     QLabel *statusLabel;
     QLabel *resultLabel;
+    QDoubleSpinBox *voltageEdit;
     QProgressBar *progressBar;
     QPushButton *startButton;
+    QPushButton *stepOkButton;
+    QPushButton *stepSkipButton;
     QPushButton *restoreButton;
     QPushButton *storeButton;
     QPushButton *closeButton;
 
+    State state = State::Idle;
     int channels = 2;
     QVector<double> gainSteps;                       ///< V/div per gainId
+    QVector<double> coveringVoltages;                ///< generated nominal voltages
     QVector<Point> queue;
     size_t stepIndex = 0;
     int pass = 0;                                    ///< 0 = first solve, 1 = iteration
-    QVector<double> coveringVoltages;                ///< generated nominal voltages
     QMap<double, double> enteredVoltage;             ///< nominal -> user-entered actual volts
-    QSet<double> skippedVoltage;                     ///< nominal voltages the user cancelled
+    QSet<double> skippedVoltage;                     ///< nominal voltages the user skipped
     QVector<QVector<double>> zeroIn;                 ///< [ch][gainId] pedestal-applied zero centre
     QVector<QVector<double>> gainPtIn;               ///< [ch][gainId] pedestal-applied centre at targetV
     QVector<QVector<double>> gainPtTarget;           ///< [ch][gainId] target volts of gain point
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
-    QVector<QVector<int>> pointPass;                 ///< [ch][gainId] pass the gain point was measured in
-    QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
+    QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;
-    bool measuring = false;
     bool procedureDone = false;
 };
