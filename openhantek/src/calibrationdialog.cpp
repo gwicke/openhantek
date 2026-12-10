@@ -60,6 +60,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     for (int ch = 0; ch < channels; ++ch)
         for (int g = 0; g < nG; ++g)
             table[ch][g] = settings ? settings->gainCalibrationFor(unitKey, ch, g) : qMakePair(1.0, 0.0);
+    qDebug() << "calib dialog ctor key" << unitKey << "loaded ch1 g5 a" << table[1][5].first << "b" << table[1][5].second;
 
     auto *layout = new QVBoxLayout(this);
     auto *prompt = new QLabel(

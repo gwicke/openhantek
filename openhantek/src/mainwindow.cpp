@@ -285,6 +285,7 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
         // thread has not been started yet (main.cpp starts it after this
         // ctor), so a blocking call would deadlock. The queued call runs
         // before the first samples are processed.
+        qDebug() << "calib startup key" << unitKey << "ch1 g5 a" << table[1][5].first << "b" << table[1][5].second;
         QMetaObject::invokeMethod(dsoControl, [dsoControl, table]() { dsoControl->setGainCalibrationTable(table); },
                                   Qt::QueuedConnection);
     }

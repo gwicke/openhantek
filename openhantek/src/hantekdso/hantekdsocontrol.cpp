@@ -342,6 +342,8 @@ void HantekDsoControl::measureCalibrationPoint(int frames) {
 
 void HantekDsoControl::setGainCalibrationTable(const std::vector<std::vector<QPair<double, double>>> &table) {
     if (table.size() == specification->channels) controlsettings.gainCalibration = table;
+    if (table.size() > 1 && table[1].size() > 5)
+        qDebug() << "calib install ch1 g5 a" << table[1][5].first << "b" << table[1][5].second;
 }
 
 void HantekDsoControl::calibrationFinish() {
