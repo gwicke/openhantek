@@ -410,7 +410,11 @@ DSO21502.sys (.text VA = fileoff + 0x10000):
 
 ## 8. Implementation plan (OpenHantek, DSO-2150)
 
-Status at time of writing: **plan only, nothing implemented.**
+Status at time of writing: **implemented** (`ControlCalData`,
+host-side pedestal, measurement + modal dialog, per-unit host
+persistence). Still requires on-hardware confirmation per §8.6
+(bmRequestType, byte persistence, double-subtraction, serial
+string) before the result can be trusted on a real DSO-2150.
 Relevant existing code, verified against this tree:
 
 * The wire primitives already exist and match §4 exactly:
