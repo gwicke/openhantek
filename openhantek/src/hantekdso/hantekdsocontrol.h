@@ -310,6 +310,17 @@ class HantekDsoControl : public QObject {
     /// calibrationProgress() per frame and calibrationFinished() at the end.
     /// Nothing is written to the device yet.
     void startCalibration(int frames = 16);
+    /// Measure median raw codes at the current configuration (per-range
+    /// calibration §9). Emits calibrationProgress per frame (candidate
+    /// field is the legacy shared-byte estimate, ignored by the §9 flow)
+    /// and calibrationFinished with the centres. Restores record length
+    /// and trigger mode like startCalibration().
+    void measureCalibrationPoint(int frames = 16);
+    /// Install/replace the per-(channel,gainId) affine correction table.
+    void setGainCalibrationTable(const std::vector<std::vector<QPair<double, double>>> &table);
+    const std::vector<std::vector<QPair<double, double>>> &getGainCalibrationTable() const {
+        return controlsettings.gainCalibration;
+    }
     /// Abort measurement and restore the previous scope settings.
     void cancelCalibration();
 
@@ -331,7 +342,8 @@ class HantekDsoControl : public QObject {
     void calibrationProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int candidate);
     /// Measurement complete; candidate is clamped to 0..0xFE, oldCal is the
     /// byte read from the device at start (0xFF sentinel already mapped).
-    void calibrationFinished(int candidate, int oldCal, int centreCh1, int centreCh2);
+    /// Centres are sub-LSB doubles (trimmed means of pooled codes).
+    void calibrationFinished(int candidate, int oldCal, double centreCh1, double centreCh2);
     /// Calibration measurement/store failed; device settings restored.
     void calibrationFailed(const QString &message);
     void statusMessage(const QString &message, int timeout); ///< Status message about the oscilloscope

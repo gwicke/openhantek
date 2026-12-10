@@ -209,6 +209,19 @@ Dso::ErrorCode HantekDsoControl::setCalData(uint8_t cal) {
 }
 
 namespace {
+/// Sub-LSB centre of pooled raw codes: trimmed mean (5% tails dropped).
+/// With thousands of samples this resolves well below one ADC code,
+/// unlike a median; the affine correction is in double code units.
+double centreOf(std::vector<uint8_t> values) {
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    const size_t trim = values.size() / 20;
+    double sum = 0.0;
+    size_t n = 0;
+    for (size_t i = trim; i + trim < values.size(); ++i) { sum += values[i]; ++n; }
+    return n ? sum / (double)n : 0.0;
+}
+
 double medianOf(std::vector<uint8_t> values) {
     if (values.empty()) return 0.0;
     std::sort(values.begin(), values.end());
@@ -239,8 +252,8 @@ void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> 
     }
     ++calibrationFramesDone;
 
-    const double c1 = medianOf(calibrationRawCodes[0]);
-    const double c2 = channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
+    const double c1 = centreOf(calibrationRawCodes[0]);
+    const double c2 = channels > 1 ? centreOf(calibrationRawCodes[1]) : c1;
     const int candidate = calibrationCandidate(c1, c2);
     emit calibrationProgress(calibrationFramesDone, calibrationFramesWanted, c1, c2, candidate);
 
@@ -289,11 +302,39 @@ void HantekDsoControl::startCalibration(int frames) {
     enableSampling(true);
 }
 
+void HantekDsoControl::measureCalibrationPoint(int frames) {
+    if (!device->isConnected() || !specification->supportsCalibration || calibrationActive) {
+        emit calibrationFailed(tr("Calibration is not available on this device."));
+        return;
+    }
+    if (frames < 1) frames = 1;
+    calSaved.wasSampling = sampling;
+    calibrationWasSampling = sampling;
+    calSaved.recordLengthId = controlsettings.recordLengthId;
+    calSaved.triggerMode = controlsettings.trigger.mode;
+
+    enableSampling(false);
+    for (unsigned ch = 0; ch < specification->channels; ++ch) setChannelUsed(ch, true);
+    setRecordLength(1);
+    setTriggerMode(Dso::TriggerMode::WAIT_FORCE);
+
+    calibrationRawCodes[0].clear();
+    calibrationRawCodes[1].clear();
+    calibrationFramesDone = 0;
+    calibrationFramesWanted = frames;
+    calibrationActive = true;
+    enableSampling(true);
+}
+
+void HantekDsoControl::setGainCalibrationTable(const std::vector<std::vector<QPair<double, double>>> &table) {
+    if (table.size() == specification->channels) controlsettings.gainCalibration = table;
+}
+
 void HantekDsoControl::calibrationFinish() {
     calibrationActive = false;
 
-    const double c1 = medianOf(calibrationRawCodes[0]);
-    const double c2 = specification->channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
+    const double c1 = centreOf(calibrationRawCodes[0]);
+    const double c2 = specification->channels > 1 ? centreOf(calibrationRawCodes[1]) : c1;
     const int oldCal = controlsettings.calDataValid ? controlsettings.calData : 0;
     const int candidate = calibrationCandidate(c1, c2);
 
@@ -304,7 +345,7 @@ void HantekDsoControl::calibrationFinish() {
     setTriggerMode(calSaved.triggerMode);
     if (calibrationWasSampling) enableSampling(true);
 
-    emit calibrationFinished(candidate, oldCal, (int)std::lround(c1), (int)std::lround(c2));
+    emit calibrationFinished(candidate, oldCal, c1, c2);
 }
 
 void HantekDsoControl::cancelCalibration() {

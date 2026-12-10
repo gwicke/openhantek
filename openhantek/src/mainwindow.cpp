@@ -266,6 +266,25 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
 
     connect(ui->actionExit, &QAction::triggered, this, &QWidget::close);
 
+    // Load this unit's stored per-range calibration (§9), if any.
+    {
+        const QString serial = dsoControl->getDevice()->getSerialString();
+        const QString unitKey = serial.isEmpty()
+                                    ? QString("unmanaged-%1-%2")
+                                          .arg(QString::fromStdString(dsoControl->getDevice()->getModel()->name),
+                                               QString::number(dsoControl->getDevice()->getUniqueUSBDeviceID()))
+                                    : serial;
+        std::vector<std::vector<QPair<double, double>>> table;
+        for (unsigned ch = 0; ch < spec->channels; ++ch) {
+            std::vector<QPair<double, double>> row;
+            for (size_t g = 0; g < spec->gain.size(); ++g)
+                row.push_back(mSettings->gainCalibrationFor(unitKey, (int)ch, (int)g));
+            table.push_back(row);
+        }
+        QMetaObject::invokeMethod(dsoControl, [dsoControl, table]() { dsoControl->setGainCalibrationTable(table); },
+                                  Qt::BlockingQueuedConnection);
+    }
+
     // Calibration is only available on devices with a zero-offset byte (DSO-2150).
     ui->actionCalibration->setEnabled(spec->supportsCalibration);
     if (spec->supportsCalibration)
