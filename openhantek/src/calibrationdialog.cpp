@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <QDebug>
 
 namespace {
 constexpr int kFrames = 16;
@@ -165,7 +166,10 @@ double CalibrationDialog::pedBlock(double rawCentre) const {
 double CalibrationDialog::idealCode(int channel, int gainId, double volts) const {
     double offsetReal = pointOffsetReal[channel][gainId];
     if (std::isnan(offsetReal)) offsetReal = dsoControl->getDeviceSettings()->voltage[channel].offsetReal;
-    return offsetReal * 255.0 + volts / gainSteps[gainId] * 255.0 / 8.0;
+    // Model gainSteps are V per screen height (8 divs); the conversion is
+    // volts = (code/255 - offsetReal) * gainStep, hence code = offsetReal*255
+    // + volts/gainStep*255. (Dividing by 8 again here inflated gain fits 8x.)
+    return offsetReal * 255.0 + volts / gainSteps[gainId] * 255.0;
 }
 
 void CalibrationDialog::buildQueue() {
@@ -228,6 +232,9 @@ void CalibrationDialog::solveFromPoints() {
                 }
             }
             table[ch][g] = qMakePair(a * aOld, a * bOld + b);
+            qDebug() << "calib solve ch" << ch << "g" << g << "zIn" << zIn << "zIdeal" << zIdeal
+                     << "offReal" << pointOffsetReal[ch][g] << "-> a" << table[ch][g].first
+                     << "b" << table[ch][g].second;
             if (gainOk) hasGain[g] = true;
         }
         int nextMeasured = -1;
