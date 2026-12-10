@@ -410,11 +410,17 @@ DSO21502.sys (.text VA = fileoff + 0x10000):
 
 ## 8. Implementation plan (OpenHantek, DSO-2150)
 
-Status at time of writing: **implemented** (`ControlCalData`,
-host-side pedestal, measurement + modal dialog, per-unit host
-persistence). Still requires on-hardware confirmation per §8.6
-(bmRequestType, byte persistence, double-subtraction, serial
-string) before the result can be trusted on a real DSO-2150.
+Status at time of writing: **implemented and hardware-tested**
+(`ControlCalData`, host-side pedestal, measurement + modal dialog,
+per-unit host persistence). Hardware findings so far: the `0xA2/0x60`
+get/set works, the device byte **persists across restart** (§7.2
+closed — it survives in the device), and the candidate is the
+grounded centre **minus mid-scale 0x80** (a centre of ~135 with
+stock byte 5; factory range 0–10 confirmed plausible). §8.6 items
+remaining: bmRequestType on the wire (§7.1, works with our
+`0xC2/0x42` construction), double-subtraction (§7.4 — our host-side
+subtraction with a small byte renders correctly, so firmware does
+not also apply it), serial string presence.
 Relevant existing code, verified against this tree:
 
 * The wire primitives already exist and match §4 exactly:
