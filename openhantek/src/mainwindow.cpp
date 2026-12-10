@@ -281,8 +281,12 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
                 row.push_back(mSettings->gainCalibrationFor(unitKey, (int)ch, (int)g));
             table.push_back(row);
         }
+        // Queued, not blocking: at MainWindow construction the control
+        // thread has not been started yet (main.cpp starts it after this
+        // ctor), so a blocking call would deadlock. The queued call runs
+        // before the first samples are processed.
         QMetaObject::invokeMethod(dsoControl, [dsoControl, table]() { dsoControl->setGainCalibrationTable(table); },
-                                  Qt::BlockingQueuedConnection);
+                                  Qt::QueuedConnection);
     }
 
     // Calibration is only available on devices with a zero-offset byte (DSO-2150).
