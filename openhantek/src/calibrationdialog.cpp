@@ -60,7 +60,6 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     for (int ch = 0; ch < channels; ++ch)
         for (int g = 0; g < nG; ++g)
             table[ch][g] = settings ? settings->gainCalibrationFor(unitKey, ch, g) : qMakePair(1.0, 0.0);
-    qDebug() << "calib dialog ctor key" << unitKey << "loaded ch1 g5 a" << table[1][5].first << "b" << table[1][5].second;
 
     auto *layout = new QVBoxLayout(this);
     auto *prompt = new QLabel(
@@ -235,9 +234,6 @@ void CalibrationDialog::solveFromPoints() {
                 }
             }
             table[ch][g] = qMakePair(a * aOld, a * bOld + b);
-            qDebug() << "calib solve ch" << ch << "g" << g << "zIn" << zIn << "zIdeal" << zIdeal
-                     << "offReal" << pointOffsetReal[ch][g] << "-> a" << table[ch][g].first
-                     << "b" << table[ch][g].second;
             if (gainOk) hasGain[g] = true;
         }
         int nextMeasured = -1;
@@ -462,8 +458,6 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
     for (int ch = 0; ch < channels; ++ch) pointOffsetReal[ch][g] = offsets[ch];
     for (int ch = 0; ch < channels; ++ch) {
         const double in = table[ch][g].first * pedBlock(centres[ch]) + table[ch][g].second;
-        qDebug() << "calib pt ch" << ch << "g" << g << (point.zero ? "zero" : "gain") << "rawCentre" << centres[ch]
-                 << "ped" << pedBlock(centres[ch]) << "in" << in << "offRealSnap" << offsets[ch];
         if (point.zero) zeroIn[ch][g] = in;
         else { gainPtIn[ch][g] = in; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }

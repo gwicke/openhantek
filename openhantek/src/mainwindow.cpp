@@ -285,7 +285,6 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
         // thread has not been started yet (main.cpp starts it after this
         // ctor), so a blocking call would deadlock. The queued call runs
         // before the first samples are processed.
-        qDebug() << "calib startup key" << unitKey << "ch1 g5 a" << table[1][5].first << "b" << table[1][5].second;
         QMetaObject::invokeMethod(dsoControl, [dsoControl, table]() { dsoControl->setGainCalibrationTable(table); },
                                   Qt::QueuedConnection);
     }
@@ -303,6 +302,16 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
                                      : serial;
         CalibrationDialog dialog(dsoControl, mSettings, unitKey, this);
         dialog.exec();
+        // The calibration sweep reconfigures gain/offset/coupling per point
+        // and only restores record length/trigger mode; re-apply the user's
+        // scope settings so viewing resumes at their knob positions.
+        for (unsigned ch = 0; ch < spec->channels; ++ch) {
+            dsoControl->setCoupling(ch, mSettings->scope.coupling(ch, spec));
+            dsoControl->setGain(ch, mSettings->scope.gain(ch) * DIVS_VOLTAGE);
+            dsoControl->setOffset(ch, (mSettings->scope.voltage[ch].offset / DIVS_VOLTAGE) + 0.5);
+            dsoControl->setTriggerLevel(ch, mSettings->scope.voltage[ch].trigger);
+            dsoControl->setChannelUsed(ch, mSettings->scope.anyUsed(ch) | mSettings->scope.voltage[ch].used);
+        }
     });
 
     connect(ui->actionSettings, &QAction::triggered, [this]() {
