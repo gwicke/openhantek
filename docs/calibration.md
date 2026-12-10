@@ -608,3 +608,97 @@ Suggested commit granularity: (a) `ControlCalData` + 2150 registration
 + GUI-side read/write slots (no behaviour change), (b) host-side
 pedestal in `convertRawDataToSamples` behind the 2150 gate,
 (c) menu action + `CalibrationDialog` + settings persistence.
+
+## 9. Per-range host-side calibration (zero + gain)
+
+Hardware observation (real DSO-2150): the device byte is a single
+shared pedestal for both channels (§§3.3, on-device), but the
+*rendered* zero shifts by several codes across V/div ranges, and
+non-zero readings deviate strongly per range. The firmware byte
+cannot express any of that. Host-side per-`(channel, gainId)`
+correction is therefore stored instead/additionally, in code
+space before the volts conversion:
+
+```
+code' = a[ch][gainId] * code + b[ch][gainId]      // then existing (code'/255 - offsetReal)*gainStep
+```
+
+with `a`/`b` defaulting to identity wherever nothing was measured.
+2150 ranges (gainSteps V/div): 0.08, 0.16, 0.40, 0.80, 1.6, 4, 8,
+16, 40 → 18 `(a,b)` pairs. Full-screen approx = 8·gainSteps
+(±4·gainSteps about centre).
+
+### 9.1 Are zero and gain orthogonal?
+
+In code space, yes — an affine map is two parameters, and any
+`(a,b)` pair acts independently per range. Three couplings in
+practice, all handled by measuring in code space per range:
+
+1. **Offset DAC.** `setOffset` programs a per-`(channel,gain)`
+   `ControlSetOffset` value from the device's offset-limit table
+   (`HantekDsoControl::setOffset`), and `convertRawDataToSamples`
+   subtracts `offsetReal` in volts. The DAC shifts the analog
+   zero, so the raw-code centre depends on the offset position —
+   the bug behind the earlier wrong candidates. Measuring `b` at
+   a fixed, centred offset (0.5) and applying the correction in
+   code space *before* the `offsetReal` subtraction makes `b`
+   offset-invariant by construction (the DAC shift is then
+   accounted where it already is: in `offsetReal`).
+2. **Clipping.** Codes saturate at 0/255 (and the pedestal clamps
+   below `cal`). A calibration point must sit inside the
+   measurable window with margin — target ≈ ±3 divs, never at
+   the rail — or the median is a rail value, not a measurement.
+3. **Gain-step relays.** Below-1 V / below-100 mV coupling relays
+   (`ControlSetRelays` in `setGain`) change the analog path per
+   range, which is exactly why zero and gain both move per range
+   and must be stored per range rather than derived from one
+   master trim.
+
+So: measure `b` (zero) and `a` (gain) per `(channel, gainId)`,
+zero first at each range (it pins `b`), then one non-zero point
+pins `a` given `b`. Two points per range fully determine the
+affine map; extra points only add least-squares robustness.
+
+### 9.2 Procedure (loop over ranges, one voltage per covering set)
+
+```
+1. Zero pass (existing dialog flow, extended): at each gainId,
+   centred offset, grounded input → median raw code → b.
+   (Per channel; the shared device byte can stay at its factory
+   value throughout — host-side b absorbs the residual. Optionally
+   zero the device byte for measurement purity, restoring after;
+   not required since b is measured relative to what is applied.)
+2. For each calibration voltage V in a covering set
+   (e.g. ±0.3, ±3, ±30 V — user-dialled from a stable source,
+   value entered/confirmed against a multimeter):
+   for each gainId whose ±4·gainSteps window covers V with
+   margin (|V| <= 3·gainSteps):
+       set gain, offset centred, DC; apply V; user presses
+       "Stable — measure"; collect N frames; median code m;
+       a = ((V/gainStep + offsetReal·255 ...) solved in code
+           space: code_zero + (m - code_zero) * a = ideal code
+           for V at this gain) — i.e. a from the two-point form
+           a = (ideal(V) - ideal(0)) / (m(V) - m(0)).
+   A single V thus calibrates every range that can display it,
+   matching the user's covering-set idea.
+3. Negative voltages: repeat with -V if the source allows
+   (verifies symmetry / detects even-order error the affine map
+   cannot fix — report, don't fit, unless a quadratic term is
+   added later).
+4. Store all (a,b) per unit key (serial / unmanaged composite as
+   §8.5) in DsoSettings under calibration/<key>/gain/<ch>/<id>.
+   Apply at measurement time in convertRawDataToSamples, only
+   where measured; identity elsewhere.
+5. Verify pass: re-acquire each V at one range, check rendered
+   mean ≈ V within 1-2 codes; report residuals in the dialog.
+```
+
+Notes: input loading (scope 1 MΩ vs meter 10 MΩ) matters if the
+source impedance is high — measure V with the meter connected
+through a tee at the scope input, or note the caveat in the
+dialog. Settle time after gain/voltage changes: discard the
+first frames. Export correction: decide whether exporters see
+raw or corrected volts (pipeline order in `main.cpp`: a
+correction `Processor` placed before `samplesToExportRaw`
+exports corrected; after, raw — recommend corrected-by-default
+with the raw option left to a future toggle).
