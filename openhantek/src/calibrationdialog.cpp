@@ -453,6 +453,8 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
     for (int ch = 0; ch < channels; ++ch) pointOffsetReal[ch][g] = offsets[ch];
     for (int ch = 0; ch < channels; ++ch) {
         const double in = table[ch][g].first * pedBlock(centres[ch]) + table[ch][g].second;
+        qDebug() << "calib pt ch" << ch << "g" << g << (point.zero ? "zero" : "gain") << "rawCentre" << centres[ch]
+                 << "ped" << pedBlock(centres[ch]) << "in" << in << "offRealSnap" << offsets[ch];
         if (point.zero) zeroIn[ch][g] = in;
         else { gainPtIn[ch][g] = in; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
