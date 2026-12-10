@@ -106,14 +106,16 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     resultLabel->setWordWrap(true);
     layout->addWidget(resultLabel);
 
-    auto *sectionRow = new QHBoxLayout;
+    sectionWidget = new QWidget(this);
+    auto *sectionRow = new QHBoxLayout(sectionWidget);
+    sectionRow->setContentsMargins(0, 0, 0, 0);
     resetButton = new QPushButton(tr("1) Reset to factory defaults"), this);
     offsetButton = new QPushButton(tr("2) Offset calibration"), this);
     gainButton = new QPushButton(tr("3) Gain calibration"), this);
     sectionRow->addWidget(resetButton);
     sectionRow->addWidget(offsetButton);
     sectionRow->addWidget(gainButton);
-    layout->addLayout(sectionRow);
+    layout->addWidget(sectionWidget);
 
     auto *buttonRow = new QHBoxLayout;
     restoreButton = new QPushButton(tr("Restore previous (device byte)"), this);
@@ -121,6 +123,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     buttonRow->addWidget(restoreButton);
     storeButton = new QPushButton(tr("Save calibration"), this);
     storeButton->setEnabled(false);
+    storeButton->hide();
     buttonRow->addWidget(storeButton);
     closeButton = new QPushButton(tr("Close"), this);
     buttonRow->addWidget(closeButton);
@@ -138,8 +141,13 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(storeButton, &QPushButton::clicked, this, &CalibrationDialog::onSaveClicked);
     connect(closeButton, &QPushButton::clicked, this, &CalibrationDialog::onCloseClicked);
 
-    statusLabel->setText(tr("Ready — choose a section above, then follow the step instructions."));
-    offsetButton->setFocus();
+    // Open on the section list: per-step controls appear only while a
+    // section is running.
+    stepOkButton->hide();
+    stepSkipButton->hide();
+    progressBar->hide();
+    statusLabel->setText(tr("Ready — choose a section, then follow its step instructions."));
+    showSectionList();
 }
 
 CalibrationDialog::~CalibrationDialog() {
@@ -147,19 +155,19 @@ CalibrationDialog::~CalibrationDialog() {
     disconnect(dsoControl, &HantekDsoControl::calibrationFinished, this, &CalibrationDialog::onFinished);
     disconnect(dsoControl, &HantekDsoControl::calibrationFailed, this, &CalibrationDialog::onFailed);
     if (state == State::Measuring) dsoControl->cancelCalibration();
-    if (state == State::Preview && !previewSaved) discardUnsavedDraft();
+    if (!previewSaved) discardUnsavedDraft();
 }
 
 void CalibrationDialog::reject() {
     if (state == State::Measuring) dsoControl->cancelCalibration();
-    if (state == State::Preview && !previewSaved) discardUnsavedDraft();
+    if (!previewSaved) discardUnsavedDraft();
     state = State::Idle;
     QDialog::reject();
 }
 
 void CalibrationDialog::onCloseClicked() {
     if (state == State::Measuring) dsoControl->cancelCalibration();
-    if (state == State::Preview && !previewSaved) discardUnsavedDraft();
+    if (!previewSaved) discardUnsavedDraft();
     accept();
 }
 
@@ -172,12 +180,44 @@ void CalibrationDialog::discardUnsavedDraft() {
     installTable();
     restorePreviousMode();
     previewSaved = true;
+    storeButton->setEnabled(false);
 }
 
 void CalibrationDialog::setSectionButtonsEnabled(bool enabled) {
     resetButton->setEnabled(enabled);
     offsetButton->setEnabled(enabled);
     gainButton->setEnabled(enabled);
+}
+
+void CalibrationDialog::hideSectionList() {
+    sectionWidget->hide();
+    storeButton->hide();
+    stepLabel->clear();
+    resultLabel->clear();
+    stepOkButton->show();
+    stepSkipButton->show();
+    progressBar->show();
+    voltageEdit->hide();
+}
+
+void CalibrationDialog::showSectionList() {
+    // Back to the entry list shown when the dialog opened. An unsaved
+    // preview keeps its Save button visible; its draft stays installed
+    // until saved, discarded (section change / close), or replaced.
+    state = State::Idle;
+    sectionWidget->show();
+    setSectionButtonsEnabled(true);
+    stepOkButton->hide();
+    stepSkipButton->hide();
+    voltageEdit->hide();
+    progressBar->hide();
+    resultLabel->clear();
+    stepLabel->setText(tr("Choose a section: reset to factory defaults, offset "
+                          "calibration, or gain calibration."));
+    storeButton->setVisible(!previewSaved);
+    storeButton->setEnabled(!previewSaved);
+    resultLabel->setText(summaryText());
+    offsetButton->setFocus();
 }
 
 QString CalibrationDialog::rangeLabel(int gainId) const {
@@ -493,8 +533,6 @@ void CalibrationDialog::finishPhase() {
     installTable();
     restorePreviousMode();
     previewSaved = false;
-    state = State::Preview;
-    resultLabel->setText(summaryText());
     storeButton->setText(phase == Phase::Reset   ? tr("Save factory reset (identity table)")
                          : phase == Phase::Offset ? tr("Save offset calibration")
                                                   : tr("Save gain calibration"));
@@ -503,10 +541,7 @@ void CalibrationDialog::finishPhase() {
                              .arg(phase == Phase::Reset   ? tr("Factory reset")
                                   : phase == Phase::Offset ? tr("Offset calibration")
                                                            : tr("Gain calibration")));
-    stepLabel->setText(tr("Save this calibration, run another section, or close to discard the preview."));
-    storeButton->setEnabled(true);
-    setSectionButtonsEnabled(true);
-    storeButton->setFocus();
+    showSectionList();
 }
 
 void CalibrationDialog::persistTable() {
@@ -531,8 +566,7 @@ void CalibrationDialog::beginSection(Phase section) {
             extrapolated[ch][g] = false;
         }
     storeButton->setEnabled(false);
-    setSectionButtonsEnabled(false);
-    voltageEdit->hide();
+    hideSectionList();
     if (phase == Phase::Reset) {
         finishReset();
         return;
@@ -551,27 +585,21 @@ void CalibrationDialog::finishReset() {
     installTable();
     restorePreviousMode();
     previewSaved = false;
-    state = State::Preview;
-    resultLabel->setText(summaryText());
+    storeButton->setText(tr("Save factory reset (identity table)"));
     statusLabel->setText(tr("Factory reset prepared. Preview (uncorrected) is live behind "
                             "this dialog — nothing stored yet."));
-    stepLabel->setText(tr("Save the factory reset, run offset/gain calibration, or close "
-                          "to keep the current stored calibration."));
-    storeButton->setText(tr("Save factory reset (identity table)"));
-    storeButton->setEnabled(true);
-    setSectionButtonsEnabled(true);
-    storeButton->setFocus();
+    showSectionList();
 }
 
 void CalibrationDialog::onResetClicked() {
-    if (state == State::Measuring || state == State::AwaitingOk) return;
-    if (state == State::Preview && !previewSaved) discardUnsavedDraft();
+    if (state != State::Idle) return;
+    if (!previewSaved) discardUnsavedDraft();
     beginSection(Phase::Reset);
 }
 
 void CalibrationDialog::onOffsetClicked() {
-    if (state == State::Measuring || state == State::AwaitingOk) return;
-    if (state == State::Preview && !previewSaved) {
+    if (state != State::Idle) return;
+    if (!previewSaved) {
         const auto answer = QMessageBox::question(
             this, tr("Discard preview?"),
             tr("Discard the unsaved preview and start offset calibration "
@@ -584,13 +612,13 @@ void CalibrationDialog::onOffsetClicked() {
 }
 
 void CalibrationDialog::onGainClicked() {
-    if (state == State::Measuring || state == State::AwaitingOk) return;
-    if (state == State::Preview && !previewSaved) discardUnsavedDraft();
+    if (state != State::Idle) return;
+    if (!previewSaved) discardUnsavedDraft();
     beginSection(Phase::Gain);
 }
 
 void CalibrationDialog::onSaveClicked() {
-    if (state != State::Preview) return;
+    if (state != State::Idle || previewSaved) return;
     persistTable();
     previewSaved = true;
     const QString name = phase == Phase::Reset   ? tr("Factory reset")
@@ -598,8 +626,7 @@ void CalibrationDialog::onSaveClicked() {
                                                   : tr("Gain calibration");
     statusLabel->setText(tr("%1 saved for this unit.").arg(name));
     stepLabel->setText(tr("Saved. Run another section or close the dialog."));
-    storeButton->setEnabled(false);
-    state = State::Done;
+    showSectionList();
 }
 
 void CalibrationDialog::onProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int) {
@@ -637,15 +664,9 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
 }
 
 void CalibrationDialog::onFailed(const QString &message) {
-    state = State::Idle;
     statusLabel->setText(message);
-    resultLabel->clear();
-    stepOkButton->setEnabled(false);
-    stepSkipButton->setEnabled(false);
-    storeButton->setEnabled(false);
-    setSectionButtonsEnabled(true);
-    stepLabel->clear();
-    voltageEdit->hide();
+    if (!previewSaved) discardUnsavedDraft();
+    showSectionList();
 }
 
 void CalibrationDialog::onRestoreClicked() {

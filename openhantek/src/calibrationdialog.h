@@ -13,6 +13,7 @@ class HantekDsoControl;
 class QLabel;
 class QDoubleSpinBox;
 class QProgressBar;
+class QWidget;
 class QPushButton;
 
 /// \brief Modal DSO-2150 calibration dialog.
@@ -32,6 +33,12 @@ class QPushButton;
 /// with no per-range prompts. Nothing reconfigures the device or starts
 /// a measurement until OK is pressed; finishing/skipping a step only
 /// presents the next step's instructions.
+///
+/// The dialog opens on a section list (reset / offset / gain). Running
+/// a section hides the list; finishing, saving, or failing returns to
+/// the same list. With a section's preview still unsaved, the Save
+/// button for that section stays visible above the list, and starting
+/// another section offers/discards the unsaved preview.
 ///
 /// Three independent sections, each savable on its own:
 ///  1. Reset to factory defaults — host table back to identity (1,0).
@@ -79,7 +86,7 @@ class CalibrationDialog : public QDialog {
         bool zero = true;
     };
 
-    enum class State { Idle, AwaitingOk, Measuring, Preview, Done };
+    enum class State { Idle, AwaitingOk, Measuring };
     enum class Phase { Reset, Offset, Gain };
     /// Sub-stages of the gain section: reference zero, covering
     /// voltages, then zero again so b is anchored under the new a.
@@ -93,6 +100,8 @@ class CalibrationDialog : public QDialog {
     void finishPhase();
     void discardUnsavedDraft();
     void setSectionButtonsEnabled(bool enabled);
+    void showSectionList();
+    void hideSectionList();
     void restorePreviousMode();
     void persistTable();
     void solveFromPoints();
@@ -113,6 +122,7 @@ class CalibrationDialog : public QDialog {
     QLabel *resultLabel;
     QDoubleSpinBox *voltageEdit;
     QProgressBar *progressBar;
+    QWidget *sectionWidget;
     QPushButton *resetButton;
     QPushButton *offsetButton;
     QPushButton *gainButton;
