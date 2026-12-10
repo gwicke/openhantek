@@ -8,6 +8,7 @@
 #include "VoltageDock.h"
 #include "dockwindows.h"
 
+#include "calibrationdialog.h"
 #include "configdialog.h"
 #include "dockwindows.h"
 #include "dsomodel.h"
@@ -264,6 +265,15 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
     });
 
     connect(ui->actionExit, &QAction::triggered, this, &QWidget::close);
+
+    // Calibration is only available on devices with a zero-offset byte (DSO-2150).
+    ui->actionCalibration->setEnabled(spec->supportsCalibration);
+    if (spec->supportsCalibration)
+        ui->actionCalibration->setIcon(iconFont->icon(fa::adjust));
+    connect(ui->actionCalibration, &QAction::triggered, [this, dsoControl]() {
+        CalibrationDialog dialog(dsoControl, this);
+        dialog.exec();
+    });
 
     connect(ui->actionSettings, &QAction::triggered, [this]() {
         mSettings->mainWindowGeometry = saveGeometry();

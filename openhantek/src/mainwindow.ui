@@ -48,6 +48,7 @@
      <string>&amp;Oscilloscope</string>
     </property>
     <addaction name="actionSettings"/>
+    <addaction name="actionCalibration"/>
     <addaction name="separator"/>
     <addaction name="actionSampling"/>
    </widget>
@@ -149,6 +150,14 @@
   <action name="actionSettings">
    <property name="text">
     <string>Settings</string>
+   </property>
+  </action>
+  <action name="actionCalibration">
+   <property name="text">
+    <string>Calibration</string>
+   </property>
+   <property name="toolTip">
+    <string>Measure and store the DSO-2150 ADC zero-offset calibration.</string>
    </property>
   </action>
   <action name="actionSampling">

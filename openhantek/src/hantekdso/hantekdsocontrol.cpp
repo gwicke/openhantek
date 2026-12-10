@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 
+#include <algorithm>
 #include <assert.h>
 #include <cmath>
 #include <limits>
@@ -201,6 +202,117 @@ Dso::ErrorCode HantekDsoControl::setCalData(uint8_t cal) {
     }
     // Cache already updated by getCalData() via retrieveCalibrationData().
     return Dso::ErrorCode::NONE;
+}
+
+namespace {
+double medianOf(std::vector<uint8_t> values) {
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    size_t n = values.size();
+    return (n % 2) ? values[n / 2] : 0.5 * (values[n / 2 - 1] + values[n / 2]);
+}
+} // namespace
+
+void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> &rawData) {
+    // 8-bit interleaved layout (DSO-2150 normal mode): channel c samples are
+    // at rawData[channels-1-c + k*channels]. Rotation by trigger point does
+    // not affect statistics, so no de-rotation here.
+    const unsigned channels = specification->channels;
+    if (rawData.size() < channels) return;
+    for (unsigned ch = 0; ch < channels && ch < 2; ++ch) {
+        for (size_t i = channels - 1 - ch; i < rawData.size(); i += channels)
+            calibrationRawCodes[ch].push_back(rawData[i]);
+    }
+    ++calibrationFramesDone;
+
+    const double c1 = medianOf(calibrationRawCodes[0]);
+    const double c2 = channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
+    int candidate = (int)std::lround(std::max(c1, c2));
+    candidate = qBound(0, candidate, 0xFE);
+    emit calibrationProgress(calibrationFramesDone, calibrationFramesWanted, c1, c2, candidate);
+
+    if (calibrationFramesDone >= calibrationFramesWanted) calibrationFinish();
+}
+
+void HantekDsoControl::startCalibration(int frames) {
+    if (!device->isConnected() || !specification->supportsCalibration || calibrationActive) {
+        emit calibrationFailed(tr("Calibration is not available on this device."));
+        return;
+    }
+    if (frames < 1) frames = 1;
+
+    // Snapshot user settings; they are restored verbatim afterwards.
+    calSaved.wasSampling = sampling;
+    calibrationWasSampling = sampling;
+    for (unsigned ch = 0; ch < specification->channels; ++ch)
+        calSaved.gain[ch] = specification->gain[controlsettings.voltage[ch].gain].gainSteps;
+    calSaved.recordLengthId = controlsettings.recordLengthId;
+    calSaved.triggerMode = controlsettings.trigger.mode;
+
+    // Refresh the applied byte so the user sees the true current value.
+    uint8_t current = 0;
+    if (getCalData(current) != Dso::ErrorCode::NONE) {
+        emit calibrationFailed(tr("Couldn't read the current calibration from the oscilloscope."));
+        return;
+    }
+
+    enableSampling(false);
+
+    // Fixed measurement configuration: most sensitive gain, DC coupling
+    // (already the relay default for gain < 1 V), forced triggering so
+    // frames arrive without a real edge, both channels used.
+    for (unsigned ch = 0; ch < specification->channels; ++ch) {
+        setChannelUsed(ch, true);
+        setGain(ch, specification->gain.front().gainSteps);
+        setOffset(ch, 0.5);
+        setCoupling(ch, Dso::Coupling::DC);
+    }
+    setRecordLength(1); // smallest non-roll record length
+    setTriggerMode(Dso::TriggerMode::WAIT_FORCE);
+
+    calibrationRawCodes[0].clear();
+    calibrationRawCodes[1].clear();
+    calibrationFramesDone = 0;
+    calibrationFramesWanted = frames;
+    calibrationActive = true;
+
+    enableSampling(true);
+}
+
+void HantekDsoControl::calibrationFinish() {
+    calibrationActive = false;
+
+    const double c1 = medianOf(calibrationRawCodes[0]);
+    const double c2 = specification->channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
+    int candidate = (int)std::lround(std::max(c1, c2));
+    candidate = qBound(0, candidate, 0xFE);
+    const int oldCal = controlsettings.calDataValid ? controlsettings.calData : 0;
+
+    // Restore the user's scope configuration before reporting; nothing
+    // has been written to the device byte yet.
+    enableSampling(false);
+    for (unsigned ch = 0; ch < specification->channels; ++ch) {
+        setGain(ch, calSaved.gain[ch]);
+        setOffset(ch, 0.5);
+    }
+    setRecordLength(calSaved.recordLengthId);
+    setTriggerMode(calSaved.triggerMode);
+    if (calibrationWasSampling) enableSampling(true);
+
+    emit calibrationFinished(candidate, oldCal, (int)std::lround(c1), (int)std::lround(c2));
+}
+
+void HantekDsoControl::cancelCalibration() {
+    if (!calibrationActive) return;
+    calibrationActive = false;
+    enableSampling(false);
+    for (unsigned ch = 0; ch < specification->channels; ++ch) {
+        setGain(ch, calSaved.gain[ch]);
+        setOffset(ch, 0.5);
+    }
+    setRecordLength(calSaved.recordLengthId);
+    setTriggerMode(calSaved.triggerMode);
+    if (calibrationWasSampling) enableSampling(true);
 }
 
 unsigned HantekDsoControl::calculateTriggerPoint(unsigned value) {
@@ -1240,7 +1352,9 @@ void HantekDsoControl::run() {
 
         case RollState::GETDATA: {
             std::vector<unsigned char> rawData = this->getSamples(expectedSampleCount);
-            if (this->_samplingStarted) {
+            if (calibrationActive) {
+                calibrationCollectFrame(rawData);
+            } else if (this->_samplingStarted) {
                 convertRawDataToSamples(rawData);
                 emit samplesAvailable(&result);
             }
@@ -1281,7 +1395,9 @@ void HantekDsoControl::run() {
         case CAPTURE_READY2250:
         case CAPTURE_READY5200: {
             std::vector<unsigned char> rawData = this->getSamples(expectedSampleCount);
-            if (this->_samplingStarted) {
+            if (calibrationActive) {
+                calibrationCollectFrame(rawData);
+            } else if (this->_samplingStarted) {
                 convertRawDataToSamples(rawData);
                 emit samplesAvailable(&result);
             }

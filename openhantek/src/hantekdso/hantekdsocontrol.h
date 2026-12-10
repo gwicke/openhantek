@@ -124,6 +124,22 @@ class HantekDsoControl : public QObject {
     /// Apply the SDK pedestal semantics (§3.3) for the DSO-2150.
     static unsigned char applyCalData(unsigned char code, uint8_t cal);
 
+    /// Calibration measurement state (control thread only).
+    bool calibrationActive = false;
+    int calibrationFramesWanted = 0;
+    int calibrationFramesDone = 0;
+    std::vector<uint8_t> calibrationRawCodes[2]; ///< Pooled raw codes per channel
+    bool calibrationWasSampling = false;
+    /// Snapshot of user settings to restore after measurement.
+    struct CalSavedSettings {
+        double gain[2] = {0, 0};
+        unsigned recordLengthId = 0;
+        Dso::TriggerMode triggerMode = Dso::TriggerMode::HARDWARE_SOFTWARE;
+        bool wasSampling = false;
+    } calSaved;
+    void calibrationCollectFrame(const std::vector<unsigned char> &rawData);
+    void calibrationFinish();
+
     /// \brief Calculated the nearest samplerate supported by the oscilloscope.
     /// \param samplerate The target samplerate, that should be met as good as
     /// possible.
@@ -277,6 +293,14 @@ class HantekDsoControl : public QObject {
     Dso::ErrorCode setPretriggerPosition(double position);
     void forceTrigger();
 
+    /// Begin zero-offset calibration measurement: switches to forced
+    /// triggering at the most sensitive gain, collects raw frames, emits
+    /// calibrationProgress() per frame and calibrationFinished() at the end.
+    /// Nothing is written to the device yet.
+    void startCalibration(int frames = 16);
+    /// Abort measurement and restore the previous scope settings.
+    void cancelCalibration();
+
     /// \brief Read the current ADC zero-offset calibration byte from the device.
     /// \name cal Output value (0xFF sentinel already mapped to 0).
     /// \return See ::Dso::ErrorCode.
@@ -290,6 +314,14 @@ class HantekDsoControl : public QObject {
 
   signals:
     void samplingStatusChanged(bool enabled); ///< The oscilloscope started/stopped sampling/waiting for trigger
+
+    /// Per-frame progress of a calibration measurement (raw-code centres).
+    void calibrationProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int candidate);
+    /// Measurement complete; candidate is clamped to 0..0xFE, oldCal is the
+    /// byte read from the device at start (0xFF sentinel already mapped).
+    void calibrationFinished(int candidate, int oldCal, int centreCh1, int centreCh2);
+    /// Calibration measurement/store failed; device settings restored.
+    void calibrationFailed(const QString &message);
     void statusMessage(const QString &message, int timeout); ///< Status message about the oscilloscope
     void samplesAvailable(const DSOsamples *samples);        ///< New sample data is available
 
