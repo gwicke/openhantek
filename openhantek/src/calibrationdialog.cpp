@@ -206,15 +206,29 @@ void CalibrationDialog::solveFromPoints() {
             const double zIn = zeroIn[ch][g], mIn = gainPtIn[ch][g], tgt = gainPtTarget[ch][g];
             if (std::isnan(zIn)) continue;
             const double zIdeal = idealCode(ch, g, 0.0);
-            if (std::isnan(mIn) || std::isnan(tgt) || std::abs(mIn - zIn) < 1.0) {
-                table[ch][g] = qMakePair(1.0, zIdeal - zIn);
-            } else {
+            // Centres were mapped through the currently installed table
+            // (aOld,bOld) in onFinished(); the solve yields a correction
+            // *relative* to that input space. Compose it with the old
+            // table — the application applies a single affine map to
+            // pedestal-blocked codes, so (a,b) alone would discard
+            // (aOld,bOld) and leave a zero error of about -a*bOld,
+            // worst on the channel with the largest offset.
+            const double aOld = table[ch][g].first;
+            const double bOld = table[ch][g].second;
+            double a = 1.0;
+            double b = zIdeal - zIn;
+            bool gainOk = false;
+            if (!std::isnan(mIn) && !std::isnan(tgt) && std::abs(mIn - zIn) >= 1.0) {
                 const double mIdeal = idealCode(ch, g, tgt);
-                const double a = (mIdeal - zIdeal) / (mIn - zIn);
-                const double b = zIdeal - a * zIn;
-                if (a > 0.5 && a < 2.0) { table[ch][g] = qMakePair(a, b); hasGain[g] = true; }
-                else table[ch][g] = qMakePair(1.0, zIdeal - zIn);
+                const double aRel = (mIdeal - zIdeal) / (mIn - zIn);
+                if (aRel > 0.5 && aRel < 2.0) {
+                    a = aRel;
+                    b = zIdeal - aRel * zIn;
+                    gainOk = true;
+                }
             }
+            table[ch][g] = qMakePair(a * aOld, a * bOld + b);
+            if (gainOk) hasGain[g] = true;
         }
         int nextMeasured = -1;
         for (int g = gainSteps.size() - 1; g >= 0; --g) {
