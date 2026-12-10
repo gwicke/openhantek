@@ -307,12 +307,23 @@ void CalibrationDialog::presentGroup() {
     progressBar->setValue(0);
 
     // Collect the group: consecutive points with the same preparation.
+    // Each range is listed with its deflection at the group's voltage,
+    // so it is obvious the voltage anchors only the first range near
+    // full scale and sits lower on the wider ones.
     QStringList rangeNames;
     for (size_t i = stepIndex; i < queue.size(); ++i) {
         const Point &q = queue[i];
         if (q.zero != point.zero) break;
         if (!q.zero && q.targetV != point.targetV) break;
-        rangeNames.append(rangeLabel(q.gainId));
+        QString label = rangeLabel(q.gainId);
+        if (!q.zero) {
+            const double v = enteredVoltage.value(q.targetV, q.targetV);
+            const double step = q.gainId < (int)settings->scope.gainSteps.size()
+                                    ? settings->scope.gainSteps[q.gainId]
+                                    : gainSteps[q.gainId];
+            label += tr(" (%1 div)").arg(std::abs(v) / step, 0, 'f', 1);
+        }
+        rangeNames.append(label);
     }
     const QString ranges = rangeNames.join(QStringLiteral(", "));
 
@@ -336,8 +347,9 @@ void CalibrationDialog::presentGroup() {
                                    : gainSteps[point.gainId]);
         stepLabel->setText(
             tr("Pass %1 — %2:\n"
-               "Prepare: dial in approx. %3 DC on both channels (just below the %4 full "
-               "scale, ±%5) and check it on your multimeter at the scope input.\n"
+               "Prepare: dial in approx. %3 DC on both channels. This is just below %4's "
+               "full scale (±%5); on the wider ranges in the sweep it will sit lower. "
+               "Check it on your multimeter at the scope input.\n"
                "Enter the exact measured voltage below (pre-filled), then press OK to sweep "
                "these ranges: %6 — or Skip this voltage.")
                 .arg(pass + 1)
