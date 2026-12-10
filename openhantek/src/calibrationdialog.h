@@ -144,7 +144,13 @@ class CalibrationDialog : public QDialog {
     QMap<double, double> enteredVoltage;             ///< nominal -> user-entered actual volts
     QSet<double> skippedVoltage;                     ///< nominal voltages the user skipped
     QVector<QVector<double>> zeroPed;                ///< [ch][gainId] pedestal-blocked raw zero centre
-    QVector<int> zeroPedCount;                       ///< [gainId] zero sweeps averaged into zeroPed
+    /// Grounded zero measured *before* the voltage sweeps of the gain
+    /// section. Kept separate from zeroPed (which the post-voltage
+    /// sweep overwrites): aFit is computed against this centre, since
+    /// it is closest in time to the voltage points, and b is then
+    /// re-anchored to the later zero under the new a — the first
+    /// offset rebased onto the new gain, not averaged into it.
+    QVector<QVector<double>> zeroRefPed;
     QVector<QVector<double>> gainPtPed;              ///< [ch][gainId] pedestal-blocked raw centre at targetV
     QVector<QVector<double>> gainPtTarget;           ///< [ch][gainId] target volts of gain point
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
