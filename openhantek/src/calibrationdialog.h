@@ -144,6 +144,7 @@ class CalibrationDialog : public QDialog {
     QMap<double, double> enteredVoltage;             ///< nominal -> user-entered actual volts
     QSet<double> skippedVoltage;                     ///< nominal voltages the user skipped
     QVector<QVector<double>> zeroPed;                ///< [ch][gainId] pedestal-blocked raw zero centre
+    QVector<int> zeroPedCount;                       ///< [gainId] zero sweeps averaged into zeroPed
     QVector<QVector<double>> gainPtPed;              ///< [ch][gainId] pedestal-blocked raw centre at targetV
     QVector<QVector<double>> gainPtTarget;           ///< [ch][gainId] target volts of gain point
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time

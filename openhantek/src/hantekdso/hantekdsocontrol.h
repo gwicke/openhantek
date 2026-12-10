@@ -136,6 +136,7 @@ class HantekDsoControl : public QObject {
     int calibrationSettleFramesLeft = 0; ///< Frames to discard after (re)configuration
     double calibrationOffsetReal[2] = {0, 0}; ///< offsetReal snapshot, control thread, at measure time
     std::vector<uint8_t> calibrationRawCodes[2]; ///< Pooled raw codes per channel
+    std::vector<double> calibrationFrameCentres[2]; ///< Per-frame centres (robust combine, stderr)
     bool calibrationWasSampling = false;
     /// Snapshot of user settings to restore after measurement.
     struct CalSavedSettings {
@@ -344,7 +345,7 @@ class HantekDsoControl : public QObject {
     void calibrationProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int candidate);
     /// Measurement complete; candidate is clamped to 0..0xFE, oldCal is the
     /// byte read from the device at start (0xFF sentinel already mapped).
-    /// Centres are sub-LSB doubles (trimmed means of pooled codes).
+    /// Centres are sub-LSB doubles (robust per-frame combine).
     void calibrationFinished(int candidate, int oldCal, double centreCh1, double centreCh2,
                              double offsetRealCh1, double offsetRealCh2);
     /// Calibration measurement/store failed; device settings restored.

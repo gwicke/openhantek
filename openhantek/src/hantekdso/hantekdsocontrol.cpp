@@ -212,14 +212,42 @@ namespace {
 /// Sub-LSB centre of pooled raw codes: trimmed mean (5% tails dropped).
 /// With thousands of samples this resolves well below one ADC code,
 /// unlike a median; the affine correction is in double code units.
+/// Robust sub-LSB centre of one frame's codes: median, then a mean of
+/// the samples within ±3 codes of it. The median anchor makes the
+/// estimator immune to the occasional wild frame / pickup burst that
+/// a plain pooled mean would smear into the centre, while the
+/// windowed mean still resolves well below 1 code.
 double centreOf(std::vector<uint8_t> values) {
     if (values.empty()) return 0.0;
     std::sort(values.begin(), values.end());
-    const size_t trim = values.size() / 20;
+    const double med = values[values.size() / 2];
     double sum = 0.0;
     size_t n = 0;
-    for (size_t i = trim; i + trim < values.size(); ++i) { sum += values[i]; ++n; }
-    return n ? sum / (double)n : 0.0;
+    for (uint8_t v : values)
+        if (std::abs((double)v - med) <= 3.0) { sum += v; ++n; }
+    return n ? sum / (double)n : med;
+}
+
+/// Combine per-frame centres: median of frames (burst-proof), plus the
+/// standard error of the frame centres as a quality measure.
+double combineFrames(const std::vector<double> &centres, double *stderrOut = nullptr) {
+    if (stderrOut) *stderrOut = 0.0;
+    if (centres.empty()) return 0.0;
+    std::vector<double> sorted = centres;
+    std::sort(sorted.begin(), sorted.end());
+    const double med = sorted[sorted.size() / 2];
+    double sum = 0.0;
+    size_t n = 0;
+    for (double v : centres)
+        if (std::abs(v - med) <= 1.0) { sum += v; ++n; }
+    if (stderrOut && n > 1) {
+        const double mean = sum / (double)n;
+        double sq = 0.0;
+        for (double v : centres)
+            if (std::abs(v - med) <= 1.0) sq += (v - mean) * (v - mean);
+        *stderrOut = std::sqrt(sq / (double)(n - 1) / (double)n);
+    }
+    return n ? sum / (double)n : med;
 }
 
 double medianOf(std::vector<uint8_t> values) {
@@ -259,13 +287,16 @@ void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> 
     const unsigned channels = specification->channels;
     if (rawData.size() < channels) return;
     for (unsigned ch = 0; ch < channels && ch < 2; ++ch) {
+        std::vector<uint8_t> frame;
+        frame.reserve(rawData.size() / channels + 1);
         for (size_t i = channels - 1 - ch; i < rawData.size(); i += channels)
-            calibrationRawCodes[ch].push_back(rawData[i]);
+            frame.push_back(rawData[i]);
+        calibrationFrameCentres[ch].push_back(centreOf(frame));
     }
     ++calibrationFramesDone;
 
-    const double c1 = centreOf(calibrationRawCodes[0]);
-    const double c2 = channels > 1 ? centreOf(calibrationRawCodes[1]) : c1;
+    const double c1 = combineFrames(calibrationFrameCentres[0]);
+    const double c2 = channels > 1 ? combineFrames(calibrationFrameCentres[1]) : c1;
     const int candidate = calibrationCandidate(c1, c2);
     emit calibrationProgress(calibrationFramesDone, calibrationFramesWanted, c1, c2, candidate);
 
@@ -307,6 +338,8 @@ void HantekDsoControl::startCalibration(int frames) {
 
     calibrationRawCodes[0].clear();
     calibrationRawCodes[1].clear();
+    calibrationFrameCentres[0].clear();
+    calibrationFrameCentres[1].clear();
     calibrationFramesDone = 0;
     calibrationFramesWanted = frames;
     calibrationSettleFramesLeft = 2;
@@ -333,6 +366,8 @@ void HantekDsoControl::measureCalibrationPoint(int frames) {
 
     calibrationRawCodes[0].clear();
     calibrationRawCodes[1].clear();
+    calibrationFrameCentres[0].clear();
+    calibrationFrameCentres[1].clear();
     calibrationFramesDone = 0;
     calibrationFramesWanted = frames;
     calibrationSettleFramesLeft = 2;
@@ -347,8 +382,13 @@ void HantekDsoControl::setGainCalibrationTable(const std::vector<std::vector<QPa
 void HantekDsoControl::calibrationFinish() {
     calibrationActive = false;
 
-    const double c1 = centreOf(calibrationRawCodes[0]);
-    const double c2 = specification->channels > 1 ? centreOf(calibrationRawCodes[1]) : c1;
+    double se1 = 0.0, se2 = 0.0;
+    const double c1 = combineFrames(calibrationFrameCentres[0], &se1);
+    const double c2 = specification->channels > 1 ? combineFrames(calibrationFrameCentres[1], &se2) : c1;
+    if (se1 > 0.05 || se2 > 0.05)
+        emit statusMessage(tr("Calibration point centre uncertain (±%1 codes) — check input stability.")
+                               .arg(std::max(se1, se2), 0, 'f', 2),
+                           0);
     const int oldCal = controlsettings.calDataValid ? controlsettings.calData : 0;
     const int candidate = calibrationCandidate(c1, c2);
 

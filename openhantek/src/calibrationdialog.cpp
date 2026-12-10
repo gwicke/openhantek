@@ -22,7 +22,11 @@
 #include <QDebug>
 
 namespace {
-constexpr int kFrames = 16;
+/// Frames pooled per point. 48 frames ≈ 8x the samples of the old 16:
+/// frame time at the smallest record is sub-second, so this costs a
+/// few seconds per point and buys sqrt(3) on top of the robust
+/// estimator, plus a meaningful standard-error estimate.
+constexpr int kFrames = 48;
 /// A range "supports" a voltage when the deflection is between these
 /// bounds (divisions): enough signal to fit gain, not on the rails
 /// (half-screen = 4 divs).
@@ -53,6 +57,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     }
     const int nG = (int)gainSteps.size();
     zeroPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
+    zeroPedCount = QVector<int>(nG, 0);
     gainPtPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     gainPtTarget = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     pointOffsetReal = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
@@ -557,6 +562,7 @@ void CalibrationDialog::beginSection(Phase section) {
     enteredVoltage.clear();
     skippedVoltage.clear();
     const int nG = (int)gainSteps.size();
+    zeroPedCount.fill(0);
     for (int ch = 0; ch < channels; ++ch)
         for (int g = 0; g < nG; ++g) {
             zeroPed[ch][g] = std::nan("");
@@ -642,13 +648,20 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
     progressBar->setValue(progressBar->maximum());
     if (state != State::Measuring || stepIndex >= (size_t)queue.size()) return;
     const Point point = queue[stepIndex++];
+    if (point.zero) ++zeroPedCount[point.gainId];
     const int g = point.gainId;
     const double centres[2] = {centreCh1, centreCh2};
     const double offsets[2] = {offsetRealCh1, offsetRealCh2};
     for (int ch = 0; ch < channels; ++ch) pointOffsetReal[ch][g] = offsets[ch];
     for (int ch = 0; ch < channels; ++ch) {
         const double ped = pedBlock(centres[ch]);
-        if (point.zero) zeroPed[ch][g] = ped;
+        if (point.zero) {
+            // Zero sweeps within one section (gain: reference + again)
+            // are averaged: independent measurements of the same input
+            // state, so the anchored b gets sqrt(2) for free.
+            if (std::isnan(zeroPed[ch][g])) zeroPed[ch][g] = ped;
+            else zeroPed[ch][g] = (zeroPed[ch][g] * zeroPedCount[g] + ped) / (zeroPedCount[g] + 1);
+        }
         else { gainPtPed[ch][g] = ped; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
     // Same input preparation as the point just measured? Continue the
