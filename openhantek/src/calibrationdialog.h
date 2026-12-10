@@ -77,6 +77,7 @@ class CalibrationDialog : public QDialog {
     QVector<Point> queue;
     size_t stepIndex = 0;
     int pass = 0;                                    ///< 0 = first solve, 1 = iteration
+    QVector<double> coveringVoltages;                ///< generated nominal voltages
     QMap<double, double> enteredVoltage;             ///< nominal -> user-entered actual volts
     QSet<double> skippedVoltage;                     ///< nominal voltages the user cancelled
     QVector<QVector<double>> zeroIn;                 ///< [ch][gainId] pedestal-applied zero centre

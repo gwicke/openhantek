@@ -18,8 +18,13 @@
 
 namespace {
 constexpr int kFrames = 16;
-/// Covering voltages: each covers every range with |V| <= 3*gainSteps.
-const double kCoveringVoltages[] = {0.3, 3.0, 30.0};
+/// A range "supports" a voltage when the deflection is between these
+/// bounds (in divisions): enough signal to fit gain, not so much that
+/// the point sits on the rails.
+constexpr double kMinDeflectionDiv = 0.5;
+constexpr double kMaxDeflectionDiv = 3.0;
+/// Nominal anchor deflection (divs) used to generate covering voltages.
+constexpr double kAnchorDeflectionDiv = 2.5;
 } // namespace
 
 CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *settings, const QString &unitKey,
@@ -31,6 +36,16 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     const auto *spec = dsoControl->getDevice()->getModel()->spec();
     channels = (int)spec->channels;
     for (const auto &g : spec->gain) gainSteps.append(g.gainSteps);
+    // Covering voltages derived from the range table: start at the
+    // smallest range, anchor at kAnchorDeflectionDiv; each next voltage
+    // is anchored on the smallest range not covered by the previous one.
+    // For the 2150 (0.08..40 V/div) this yields {0.2, 1, 10, 100} V, partitioning
+    // all 9 ranges with no overlaps missed and no sub-division deflections.
+    for (int g = 0; g < (int)gainSteps.size();) {
+        const double v = kAnchorDeflectionDiv * gainSteps[g];
+        coveringVoltages.append(v);
+        while (g < (int)gainSteps.size() && std::abs(v) > kMinDeflectionDiv * gainSteps[g]) ++g;
+    }
     const int nG = (int)gainSteps.size();
     zeroIn = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     gainPtIn = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
@@ -119,11 +134,12 @@ void CalibrationDialog::buildQueue() {
     queue.clear();
     const int nG = (int)gainSteps.size();
     for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
-    for (double v : kCoveringVoltages) {
+    for (double v : coveringVoltages) {
         if (skippedVoltage.contains(v)) continue;
         const double effV = enteredVoltage.value(v, v);
         for (int g = 0; g < nG; ++g) {
-            if (std::abs(effV) <= 3.0 * gainSteps[g]) queue.append({g, v, false});
+            const double divs = std::abs(effV) / gainSteps[g];
+            if (divs >= kMinDeflectionDiv && divs <= kMaxDeflectionDiv) queue.append({g, v, false});
         }
     }
     stepIndex = 0;
@@ -242,7 +258,7 @@ void CalibrationDialog::advanceStep() {
             tr("Dial in approx. %1 V DC on both channels. Enter the exact value your "
                "multimeter shows at the scope input, or Cancel to skip this voltage:")
                 .arg(point.targetV),
-            point.targetV, -80.0, 80.0, 4, &ok);
+            point.targetV, -160.0, 160.0, 4, &ok);
         if (!ok) {
             skippedVoltage.insert(point.targetV);
             // Drop the rest of this voltage's block from the queue.
@@ -253,6 +269,21 @@ void CalibrationDialog::advanceStep() {
             return;
         }
         enteredVoltage[point.targetV] = v;
+        // The entered value may differ from nominal: only run ranges
+        // whose deflection window actually supports it.
+        {
+            QVector<Point> kept;
+            for (size_t i = stepIndex; i < queue.size(); ++i) {
+                const Point &q = queue[i];
+                if (!q.zero && q.targetV == point.targetV) {
+                    const double divs = std::abs(v) / gainSteps[q.gainId];
+                    if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
+                }
+                kept.append(q);
+            }
+            queue.resize(stepIndex);
+            queue.append(kept);
+        }
     }
     if (!point.zero && skippedVoltage.contains(point.targetV)) { advanceStep(); return; }
 
