@@ -571,14 +571,15 @@ void CalibrationDialog::onResetClicked() {
 
 void CalibrationDialog::onOffsetClicked() {
     if (state == State::Measuring || state == State::AwaitingOk) return;
-    if (state == State::Preview && !previewSaved)
-        QMessageBox::question(this, tr("Discard preview?"),
-                              tr("Discard the unsaved preview and start offset calibration "
-                                 "from the stored calibration?"),
-                              QMessageBox::Yes | QMessageBox::Cancel) == QMessageBox::Yes
-                ? discardUnsavedDraft()
-                : void();
-    if (state == State::Preview && !previewSaved) return;
+    if (state == State::Preview && !previewSaved) {
+        const auto answer = QMessageBox::question(
+            this, tr("Discard preview?"),
+            tr("Discard the unsaved preview and start offset calibration "
+               "from the stored calibration?"),
+            QMessageBox::Yes | QMessageBox::Cancel);
+        if (answer != QMessageBox::Yes) return;
+        discardUnsavedDraft();
+    }
     beginSection(Phase::Offset);
 }
 
