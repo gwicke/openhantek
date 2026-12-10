@@ -254,9 +254,11 @@ QString CalibrationDialog::summaryText() const {
     return out;
 }
 
-/// Present the next step's prep instructions and wait for OK. Touches
-/// nothing on the device.
-void CalibrationDialog::presentStep() {
+/// Present prep instructions for the next input-state group and wait
+/// for OK. Touches nothing on the device. A group is a run of queued
+/// points sharing one input preparation (grounded, or one voltage);
+/// all its ranges measure back-to-back after a single OK.
+void CalibrationDialog::presentGroup() {
     stepOkButton->setEnabled(false);
     stepSkipButton->setEnabled(false);
     voltageEdit->hide();
@@ -269,7 +271,7 @@ void CalibrationDialog::presentStep() {
             buildQueue();
             statusLabel->setText(tr("Iteration 1 solved and installed. Iteration 2 re-measures "
                                     "everything to close gain/offset residuals."));
-            if (!queue.isEmpty()) { presentStep(); return; }
+            if (!queue.isEmpty()) { presentGroup(); return; }
         }
         state = State::Done;
         procedureDone = true;
@@ -283,39 +285,71 @@ void CalibrationDialog::presentStep() {
     }
 
     const Point &point = queue[stepIndex];
-    const double uiStep = (point.gainId < (int)settings->scope.gainSteps.size() ? settings->scope.gainSteps[point.gainId] : gainSteps[point.gainId]);
     progressBar->setValue(0);
+
+    // Collect the group: consecutive points with the same preparation.
+    QStringList rangeNames;
+    for (size_t i = stepIndex; i < queue.size(); ++i) {
+        const Point &q = queue[i];
+        if (q.zero != point.zero) break;
+        if (!q.zero && q.targetV != point.targetV) break;
+        rangeNames.append(rangeLabel(q.gainId));
+    }
+    const QString ranges = rangeNames.join(QStringLiteral(", "));
 
     if (point.zero) {
         stepLabel->setText(
-            tr("Pass %1, step %2/%3 — %4:\n"
+            tr("Pass %1 — grounded zero:\n"
                "Prepare: disconnect both inputs (or fit GND leads), coupling DC.\n"
-               "Then press OK; the scope will switch to this range and measure the grounded zero.")
-                .arg(pass + 1).arg(stepIndex + 1).arg(queue.size()).arg(rangeLabel(point.gainId)));
+               "Then press OK; the scope will sweep these ranges and measure the grounded zero "
+               "on each: %2.")
+                .arg(pass + 1).arg(ranges));
     } else if (enteredVoltage.contains(point.targetV)) {
         stepLabel->setText(
-            tr("Pass %1, step %2/%3 — %4:\n"
-               "Prepare: keep %5 applied on both channels (already dialled in).\n"
-               "Then press OK to measure this range at that voltage.")
-                .arg(pass + 1).arg(stepIndex + 1).arg(queue.size()).arg(rangeLabel(point.gainId))
-                .arg(formatVolts(enteredVoltage[point.targetV])));
+            tr("Pass %1 — %2:\n"
+               "Prepare: keep %3 applied on both channels (already dialled in).\n"
+               "Then press OK to measure these ranges at that voltage: %4.")
+                .arg(pass + 1).arg(formatVolts(enteredVoltage[point.targetV]))
+                .arg(formatVolts(enteredVoltage[point.targetV])).arg(ranges));
     } else {
+        const double uiStep = (point.gainId < (int)settings->scope.gainSteps.size()
+                                   ? settings->scope.gainSteps[point.gainId]
+                                   : gainSteps[point.gainId]);
         stepLabel->setText(
-            tr("Pass %1, step %2/%3 — %4:\n"
-               "Prepare: dial in approx. %5 DC on both channels (just below this range's "
-               "full scale, ±%6) and check it on your multimeter at the scope input.\n"
-               "Enter the exact measured voltage below (pre-filled with the suggestion), "
-               "then press OK — or Skip this voltage to leave its ranges uncalibrated for gain.")
-                .arg(pass + 1).arg(stepIndex + 1).arg(queue.size()).arg(rangeLabel(point.gainId))
-                .arg(formatVolts(point.targetV)).arg(formatVolts(uiStep * 4.0)));
+            tr("Pass %1 — %2:\n"
+               "Prepare: dial in approx. %3 DC on both channels (just below the %4 full "
+               "scale, ±%5) and check it on your multimeter at the scope input.\n"
+               "Enter the exact measured voltage below (pre-filled), then press OK to sweep "
+               "these ranges: %6 — or Skip this voltage.")
+                .arg(pass + 1)
+                .arg(formatVolts(point.targetV))
+                .arg(formatVolts(point.targetV))
+                .arg(rangeLabel(point.gainId))
+                .arg(formatVolts(uiStep * 4.0))
+                .arg(ranges));
         voltageEdit->setValue(point.targetV);
-        voltageEdit->setFocus();
         voltageEdit->show();
         stepSkipButton->setEnabled(true);
     }
     state = State::AwaitingOk;
     stepOkButton->setEnabled(true);
     stepOkButton->setFocus();
+}
+
+/// Measure the point at stepIndex (same input preparation as the group
+/// the user just OK'd). No prompting happens here.
+void CalibrationDialog::measureNextInGroup() {
+    if (stepIndex >= (size_t)queue.size()) { presentGroup(); return; }
+    const Point point = queue[stepIndex];
+    configureForPoint(point);
+    for (int ch = 0; ch < channels; ++ch)
+        pointOffsetReal[ch][point.gainId] = dsoControl->getDeviceSettings()->voltage[ch].offsetReal;
+    state = State::Measuring;
+    stepOkButton->setEnabled(false);
+    stepSkipButton->setEnabled(false);
+    voltageEdit->hide();
+    statusLabel->setText(tr("Measuring %1…").arg(rangeLabel(point.gainId)));
+    QMetaObject::invokeMethod(dsoControl, "measureCalibrationPoint", Qt::QueuedConnection, Q_ARG(int, kFrames));
 }
 
 void CalibrationDialog::onStepOk() {
@@ -331,28 +365,18 @@ void CalibrationDialog::onStepOk() {
         for (size_t i = stepIndex; i < queue.size(); ++i) {
             const Point &q = queue[i];
             if (!q.zero && q.targetV == point.targetV) {
-                const double divs = std::abs(v) / (q.gainId < (int)uiSteps.size() ? uiSteps[q.gainId] : gainSteps[q.gainId]);
+                const double step = q.gainId < (int)uiSteps.size() ? uiSteps[q.gainId] : gainSteps[q.gainId];
+                const double divs = std::abs(v) / step;
                 if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
             }
             kept.append(q);
         }
         queue.resize(stepIndex);
         queue.append(kept);
-        if (queue.isEmpty() || stepIndex >= (size_t)queue.size()) { presentStep(); return; }
+        if (stepIndex >= (size_t)queue.size()) { presentGroup(); return; }
         point = queue[stepIndex];
-        if (!point.zero && skippedVoltage.contains(point.targetV)) { ++stepIndex; presentStep(); return; }
     }
-
-    configureForPoint(point);
-    for (int ch = 0; ch < channels; ++ch)
-        pointOffsetReal[ch][point.gainId] = dsoControl->getDeviceSettings()->voltage[ch].offsetReal;
-
-    state = State::Measuring;
-    stepOkButton->setEnabled(false);
-    stepSkipButton->setEnabled(false);
-    voltageEdit->hide();
-    statusLabel->setText(tr("Measuring…"));
-    QMetaObject::invokeMethod(dsoControl, "measureCalibrationPoint", Qt::QueuedConnection, Q_ARG(int, kFrames));
+    measureNextInGroup();
 }
 
 void CalibrationDialog::onStepSkip() {
@@ -360,12 +384,12 @@ void CalibrationDialog::onStepSkip() {
     const Point &point = queue[stepIndex];
     if (point.zero) return;
     skippedVoltage.insert(point.targetV);
-    // Drop this voltage's remaining queued points; present the next step
-    // (which waits for OK again — skipping never auto-starts anything).
+    // Drop this voltage's remaining queued points; present the next
+    // group (which waits for OK again — skipping never auto-starts).
     while (stepIndex < queue.size() && !queue[stepIndex].zero &&
            queue[stepIndex].targetV == point.targetV)
         ++stepIndex;
-    presentStep();
+    presentGroup();
 }
 
 void CalibrationDialog::onStartClicked() {
@@ -386,7 +410,7 @@ void CalibrationDialog::onStartClicked() {
     buildQueue();
     startButton->setEnabled(false);
     storeButton->setEnabled(false);
-    presentStep();
+    presentGroup();
 }
 
 void CalibrationDialog::onProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int) {
@@ -408,7 +432,16 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2)
         if (point.zero) zeroIn[ch][g] = in;
         else { gainPtIn[ch][g] = in; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
-    presentStep();
+    // Same input preparation as the point just measured? Continue the
+    // sweep without prompting; only an input change prompts again.
+    if (stepIndex < (size_t)queue.size()) {
+        const Point &next = queue[stepIndex];
+        const bool sameGroup = (point.zero == next.zero) &&
+                               (next.zero || point.targetV == next.targetV) &&
+                               (next.zero || enteredVoltage.contains(next.targetV));
+        if (sameGroup) { measureNextInGroup(); return; }
+    }
+    presentGroup();
 }
 
 void CalibrationDialog::onFailed(const QString &message) {

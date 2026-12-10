@@ -26,7 +26,10 @@ class QPushButton;
 ///    (gain -> offset -> gain feedback), stored only on explicit
 ///    confirmation. The device byte is never written by this flow.
 ///
-/// Manual gating: every step first shows prep instructions and waits
+/// Manual gating: steps are grouped by required input state (grounded,
+/// then one dialled voltage). Each group first shows prep instructions
+/// and waits for OK; all ranges in the group then measure back-to-back
+/// with no per-range prompts. Nothing
 /// for the user to press OK (measure) or Skip (voltage steps). Nothing
 /// reconfigures the device or starts a measurement until OK is pressed;
 /// finishing/skipping a step only presents the next step's instructions.
@@ -62,7 +65,8 @@ class CalibrationDialog : public QDialog {
     enum class State { Idle, AwaitingOk, Measuring, Done };
 
     void buildQueue();
-    void presentStep();
+    void presentGroup();
+    void measureNextInGroup();
     void solveFromPoints();
     void installTable();
     void configureForPoint(const Point &point);
