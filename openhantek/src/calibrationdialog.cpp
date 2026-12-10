@@ -206,6 +206,7 @@ void CalibrationDialog::solveFromPoints() {
     for (int ch = 0; ch < channels; ++ch) {
         for (int g = 0; g < gainSteps.size(); ++g) extrapolated[ch][g] = false;
         QVector<bool> hasGain(gainSteps.size(), false);
+        QVector<double> pedCentre(gainSteps.size(), std::nan(""));
         for (int g = 0; g < gainSteps.size(); ++g) {
             const double zIn = zeroIn[ch][g], mIn = gainPtIn[ch][g], tgt = gainPtTarget[ch][g];
             if (std::isnan(zIn)) continue;
@@ -218,6 +219,7 @@ void CalibrationDialog::solveFromPoints() {
             // (aOld,bOld) and leave a zero error of about -a*bOld,
             // worst on the channel with the largest offset.
             const double aOld = table[ch][g].first;
+            if (aOld != 0.0) pedCentre[g] = (zIn - table[ch][g].second) / aOld;
             const double bOld = table[ch][g].second;
             double a = 1.0;
             double b = zIdeal - zIn;
@@ -240,8 +242,14 @@ void CalibrationDialog::solveFromPoints() {
         int nextMeasured = -1;
         for (int g = gainSteps.size() - 1; g >= 0; --g) {
             if (hasGain[g]) nextMeasured = g;
-            else if (nextMeasured >= 0 && !std::isnan(zeroIn[ch][g])) {
-                table[ch][g].first = table[ch][nextMeasured].first;
+            else if (nextMeasured >= 0 && !std::isnan(zeroIn[ch][g]) && !std::isnan(pedCentre[g])) {
+                // Inherit the gain factor, but re-anchor b so the zero
+                // stays exact under the new a: b was solved for a=1, and
+                // applying a!=1 with that b shifts the zero by (a-1)*centre
+                // (~23 codes here -> hundreds of mV at wide ranges).
+                const double aExtrap = table[ch][nextMeasured].first;
+                table[ch][g].first = aExtrap;
+                table[ch][g].second = idealCode(ch, g, 0.0) - aExtrap * pedCentre[g];
                 extrapolated[ch][g] = true;
             }
         }
