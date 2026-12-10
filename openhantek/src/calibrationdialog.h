@@ -29,10 +29,14 @@ class QPushButton;
 /// Manual gating: steps are grouped by required input state (grounded,
 /// then one dialled voltage). Each group first shows prep instructions
 /// and waits for OK; all ranges in the group then measure back-to-back
-/// with no per-range prompts. Nothing
-/// for the user to press OK (measure) or Skip (voltage steps). Nothing
-/// reconfigures the device or starts a measurement until OK is pressed;
-/// finishing/skipping a step only presents the next step's instructions.
+/// with no per-range prompts. Nothing reconfigures the device or starts
+/// a measurement until OK is pressed; finishing/skipping a step only
+/// presents the next step's instructions.
+///
+/// Phases: Offset (grounded sweep, savable on its own) then Gain
+/// (covering voltages). After each phase the draft table is installed
+/// and the user's previous scope mode is restored as a live preview
+/// behind the dialog before saving is offered.
 class CalibrationDialog : public QDialog {
     Q_OBJECT
 
@@ -55,6 +59,9 @@ class CalibrationDialog : public QDialog {
     void onRestoreClicked();
     void onStepOk();
     void onStepSkip();
+    void onContinueToGain();
+    void onSaveOffset();
+    void onSaveGain();
 
   private:
     struct Point {
@@ -63,11 +70,15 @@ class CalibrationDialog : public QDialog {
         bool zero = true;
     };
 
-    enum class State { Idle, AwaitingOk, Measuring, Done };
+    enum class State { Idle, AwaitingOk, Measuring, Preview, Done };
+    enum class Phase { Offset, Gain };
 
     void buildQueue();
     void presentGroup();
     void measureNextInGroup();
+    void finishPhase();
+    void restorePreviousMode();
+    void persistTable();
     void solveFromPoints();
     void installTable();
     void configureForPoint(const Point &point);
@@ -91,9 +102,11 @@ class CalibrationDialog : public QDialog {
     QPushButton *stepSkipButton;
     QPushButton *restoreButton;
     QPushButton *storeButton;
+    QPushButton *continueButton;
     QPushButton *closeButton;
 
     State state = State::Idle;
+    Phase phase = Phase::Offset;
     int channels = 2;
     QVector<double> gainSteps;                       ///< V/div per gainId
     QVector<double> coveringVoltages;                ///< generated nominal voltages

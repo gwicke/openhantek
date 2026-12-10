@@ -6,6 +6,7 @@
 #include "dsomodel.h"
 #include "settings.h"
 #include "usb/usbdevice.h"
+#include "viewconstants.h"
 #include "utils/printutils.h"
 #include "viewconstants.h"
 
@@ -109,9 +110,12 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     restoreButton = new QPushButton(tr("Restore previous (device byte)"), this);
     restoreButton->setEnabled(settings && settings->calibrationFor(unitKey) >= 0);
     buttonRow->addWidget(restoreButton);
-    storeButton = new QPushButton(tr("Store per-range calibration"), this);
+    storeButton = new QPushButton(tr("Save per-range calibration"), this);
     storeButton->setEnabled(false);
     buttonRow->addWidget(storeButton);
+    continueButton = new QPushButton(tr("Continue to gain calibration"), this);
+    continueButton->setEnabled(false);
+    buttonRow->addWidget(continueButton);
     closeButton = new QPushButton(tr("Close"), this);
     buttonRow->addWidget(closeButton);
     layout->addLayout(buttonRow);
@@ -124,6 +128,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(stepSkipButton, &QPushButton::clicked, this, &CalibrationDialog::onStepSkip);
     connect(restoreButton, &QPushButton::clicked, this, &CalibrationDialog::onRestoreClicked);
     connect(storeButton, &QPushButton::clicked, this, &CalibrationDialog::onStoreClicked);
+    connect(continueButton, &QPushButton::clicked, this, &CalibrationDialog::onContinueToGain);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
 
     statusLabel->setText(tr("Ready — press “Start calibration”, then follow the step instructions."));
@@ -175,7 +180,11 @@ double CalibrationDialog::idealCode(int channel, int gainId, double volts) const
 void CalibrationDialog::buildQueue() {
     queue.clear();
     const int nG = (int)gainSteps.size();
-    for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
+    if (phase == Phase::Offset) {
+        for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
+        stepIndex = 0;
+        return;
+    }
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
     for (double v : coveringVoltages) {
         if (skippedVoltage.contains(v)) continue;
@@ -290,23 +299,7 @@ void CalibrationDialog::presentGroup() {
     voltageEdit->hide();
 
     if (stepIndex >= (size_t)queue.size()) {
-        solveFromPoints();
-        installTable();
-        if (pass == 0) {
-            pass = 1;
-            buildQueue();
-            statusLabel->setText(tr("Iteration 1 solved and installed. Iteration 2 re-measures "
-                                    "everything to close gain/offset residuals."));
-            if (!queue.isEmpty()) { presentGroup(); return; }
-        }
-        state = State::Done;
-        procedureDone = true;
-        statusLabel->setText(tr("Measurement complete — nothing stored yet. Review, then store."));
-        resultLabel->setText(summaryText());
-        stepLabel->setText(tr("All steps done."));
-        storeButton->setEnabled(true);
-        startButton->setEnabled(true);
-        storeButton->setFocus();
+        finishPhase();
         return;
     }
 
@@ -418,9 +411,91 @@ void CalibrationDialog::onStepSkip() {
     presentGroup();
 }
 
+void CalibrationDialog::restorePreviousMode() {
+    // Re-apply the user's scope mode (snapshot semantics from DsoSettings,
+    // same setter math as MainWindow/applySettingsToDevice) with the draft
+    // table already installed by installTable() — a live preview behind
+    // the modal dialog. Runs on the control thread.
+    const bool wasSampling = dsoControl->isSampling();
+    QMetaObject::invokeMethod(
+        dsoControl,
+        [this, wasSampling]() {
+            const DsoSettingsScope &scope = settings->scope;
+            const auto *spec = dsoControl->getDevice()->getModel()->spec();
+            for (unsigned ch = 0; ch < spec->channels; ++ch) {
+                dsoControl->setCoupling(ch, scope.coupling(ch, spec));
+                dsoControl->setGain(ch, scope.gain(ch) * DIVS_VOLTAGE);
+                dsoControl->setOffset(ch, (scope.voltage[ch].offset / DIVS_VOLTAGE) + 0.5);
+                dsoControl->setTriggerLevel(ch, scope.voltage[ch].trigger);
+                dsoControl->setChannelUsed(ch, scope.voltage[ch].used);
+            }
+            if (!wasSampling) dsoControl->enableSampling(false);
+            else dsoControl->enableSampling(true);
+        },
+        Qt::BlockingQueuedConnection);
+}
+
+void CalibrationDialog::finishPhase() {
+    solveFromPoints();
+    installTable();
+    restorePreviousMode();
+    state = State::Preview;
+    resultLabel->setText(summaryText());
+    if (phase == Phase::Offset) {
+        statusLabel->setText(tr("Offset calibration measured. Preview with your previous settings "
+                                "is live behind this dialog — nothing stored yet."));
+        stepLabel->setText(tr("Save the offset calibration now, or continue to gain calibration."));
+        storeButton->setText(tr("Save offset calibration"));
+        continueButton->setEnabled(true);
+        continueButton->setFocus();
+    } else {
+        statusLabel->setText(tr("Gain calibration measured. Preview with your previous settings "
+                                "is live behind this dialog — nothing stored yet."));
+        stepLabel->setText(tr("Save the gain calibration, or close to discard it."));
+        storeButton->setText(tr("Save gain calibration"));
+        continueButton->setEnabled(false);
+        storeButton->setFocus();
+    }
+    storeButton->setEnabled(true);
+}
+
+void CalibrationDialog::persistTable() {
+    if (!settings) return;
+    for (int ch = 0; ch < channels; ++ch)
+        for (int g = 0; g < (int)gainSteps.size(); ++g)
+            settings->setGainCalibrationFor(unitKey, ch, g, table[ch][g].first, table[ch][g].second);
+}
+
+void CalibrationDialog::onContinueToGain() {
+    if (state != State::Preview || phase != Phase::Offset) return;
+    phase = Phase::Gain;
+    buildQueue();
+    storeButton->setEnabled(false);
+    continueButton->setEnabled(false);
+    presentGroup();
+}
+
+void CalibrationDialog::onSaveOffset() {
+    if (state != State::Preview || phase != Phase::Offset) return;
+    persistTable();
+    statusLabel->setText(tr("Offset calibration saved for this unit."));
+    storeButton->setEnabled(false);
+    continueButton->setEnabled(false);
+    state = State::Done;
+}
+
+void CalibrationDialog::onSaveGain() {
+    if (state != State::Preview || phase != Phase::Gain) return;
+    persistTable();
+    statusLabel->setText(tr("Gain calibration saved for this unit."));
+    storeButton->setEnabled(false);
+    state = State::Done;
+}
+
 void CalibrationDialog::onStartClicked() {
     if (state == State::Measuring || state == State::AwaitingOk) return;
     procedureDone = false;
+    phase = Phase::Offset;
     pass = 0;
     enteredVoltage.clear();
     skippedVoltage.clear();
@@ -436,6 +511,7 @@ void CalibrationDialog::onStartClicked() {
     buildQueue();
     startButton->setEnabled(false);
     storeButton->setEnabled(false);
+    continueButton->setEnabled(false);
     presentGroup();
 }
 
@@ -506,15 +582,6 @@ void CalibrationDialog::onRestoreClicked() {
 }
 
 void CalibrationDialog::onStoreClicked() {
-    if (QMessageBox::question(this, tr("Store per-range calibration"),
-                                tr("Store the per-range host-side calibration for this unit? "
-                                   "Exported and displayed voltages will use it immediately.")) != QMessageBox::Yes)
-        return;
-    if (settings) {
-        for (int ch = 0; ch < channels; ++ch)
-            for (int g = 0; g < gainSteps.size(); ++g)
-                settings->setGainCalibrationFor(unitKey, ch, g, table[ch][g].first, table[ch][g].second);
-    }
-    statusLabel->setText(tr("Per-range calibration stored for this unit."));
-    storeButton->setEnabled(false);
+    if (phase == Phase::Offset) onSaveOffset();
+    else onSaveGain();
 }
