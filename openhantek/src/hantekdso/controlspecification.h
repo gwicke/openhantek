@@ -90,5 +90,6 @@ struct ControlSpecification {
     bool supportsOffset = true;
     bool supportsCouplingRelays = true;
     int fixedUSBinLength = 0;
+    bool supportsCalibration = false; ///< Single-byte ADC zero-offset calibration (CONTROL_VALUE 0x60)
 };
 }

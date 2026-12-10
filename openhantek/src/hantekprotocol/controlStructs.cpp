@@ -134,4 +134,17 @@ ControlGetLimits::ControlGetLimits(size_t channels)
     value = (uint8_t)ControlValue::VALUE_OFFSETLIMITS;
     data()[0] = 0x01;
 }
+
+ControlCalData::ControlCalData() : ControlCommand(ControlCode::CONTROL_VALUE, 1) {
+    value = (uint8_t)ControlValue::VALUE_FASTRATECALIBRATION;
+}
+
+uint8_t ControlCalData::getCalData() const {
+    // 0xFF is the erased/unprogrammed sentinel: "no calibration".
+    return (size() > 0 && data()[0] != 0xFF) ? data()[0] : 0;
+}
+
+void ControlCalData::setCalData(uint8_t cal) {
+    if (size() > 0) data()[0] = (cal == 0xFF) ? 0xFE : cal;
+}
 }

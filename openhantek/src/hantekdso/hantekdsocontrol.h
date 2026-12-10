@@ -119,6 +119,10 @@ class HantekDsoControl : public QObject {
     unsigned getRecordLength() const;
 
     Dso::ErrorCode retrieveChannelLevelData();
+    /// Fetch the zero-offset calibration byte from the device and cache it.
+    Dso::ErrorCode retrieveCalibrationData();
+    /// Apply the SDK pedestal semantics (§3.3) for the DSO-2150.
+    static unsigned char applyCalData(unsigned char code, uint8_t cal);
 
     /// \brief Calculated the nearest samplerate supported by the oscilloscope.
     /// \param samplerate The target samplerate, that should be met as good as
@@ -272,6 +276,17 @@ class HantekDsoControl : public QObject {
     /// \return The trigger position that has been set.
     Dso::ErrorCode setPretriggerPosition(double position);
     void forceTrigger();
+
+    /// \brief Read the current ADC zero-offset calibration byte from the device.
+    /// \name cal Output value (0xFF sentinel already mapped to 0).
+    /// \return See ::Dso::ErrorCode.
+    Dso::ErrorCode getCalData(uint8_t &cal);
+    /// \brief Write the calibration byte, read it back and verify.
+    /// \param cal Value in 0..0xFE (0xFF is rejected).
+    /// \return See ::Dso::ErrorCode.
+    Dso::ErrorCode setCalData(uint8_t cal);
+    /// \brief Cached calibration byte last read from / verified on the device.
+    uint8_t getCalDataCached() const { return controlsettings.calData; }
 
   signals:
     void samplingStatusChanged(bool enabled); ///< The oscilloscope started/stopped sampling/waiting for trigger

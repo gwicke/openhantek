@@ -21,11 +21,18 @@ namespace Hantek {
 /// </p>
 /// <p><br /></p>
 ///
-/// VALUE_FASTRATECALIBRATION <em>[MODEL_DSO2250, MODEL_DSO5200, MODEL_DSO5200A]</em>
+/// VALUE_FASTRATECALIBRATION <em>[MODEL_DSO2250, MODEL_DSO5200, MODEL_DSO5200A, MODEL_DSO2150]</em>
 /// <p>
-/// Value 0x60 is the calibration data for the fast rate mode on the DSO-2250,
-/// DSO-5200 and DSO-5200A. It's used to correct the level differences between
+/// Value 0x60. On the DSO-2250, DSO-5200 and DSO-5200A it is the calibration
+/// data for the fast rate mode, used to correct the level differences between
 /// the two merged channels to avoid deterministic noise.
+/// </p>
+/// <p><br /></p>
+/// <p>
+/// On the DSO-2150 the same selector holds the single ADC zero-offset
+/// pedestal byte (docs/calibration.md §3): the SDK subtracts it from rendered
+/// codes &lt; 0xFF (`code&lt;=cal -&gt; 0`, else `code-cal`). A read value of 0xFF is
+/// the erased/unprogrammed sentinel and means "no calibration" (0).
 /// </p>
 /// <p><br /></p>
 ///

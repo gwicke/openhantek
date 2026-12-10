@@ -62,5 +62,9 @@ struct ControlSettings {
 
     Hantek::ControlBeginCommand beginCommandControl;
     Hantek::ControlGetLimits cmdGetLimits;
+    /// ADC zero-offset pedestal byte cached from the device (DSO-2150).
+    /// Applied host-side in convertRawDataToSamples; see docs/calibration.md §8.3.
+    uint8_t calData = 0;
+    bool calDataValid = false;
 };
 }

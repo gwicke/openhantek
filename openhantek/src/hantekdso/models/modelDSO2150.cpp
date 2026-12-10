@@ -29,6 +29,7 @@ ModelDSO2150::ModelDSO2150() : DSOModel(ID, 0x04b5, 0x2150, 0x04b4, 0x2150, "dso
     specification.gain = { {0,0.08} , {1,0.16} , {2,0.40} , {0,0.80} ,
                            {1,1.60} , {2,4.00} , {0,8.00} , {1,16.00} , {2,40.00} };
     specification.sampleSize = 8;
+    specification.supportsCalibration = true;
     specification.specialTriggerChannels = {{"EXT", -2}, {"EXT/10", -3}};
 }
 
@@ -43,4 +44,5 @@ void ModelDSO2150::applyRequirements(HantekDsoControl *dsoControl) const {
     dsoControl->addCommand(new BulkSetTriggerAndSamplerate(), false);
     dsoControl->addCommand(new ControlSetOffset(), false);
     dsoControl->addCommand(new ControlSetRelays(), false);
+    dsoControl->addCommand(new ControlCalData(), false);
 }

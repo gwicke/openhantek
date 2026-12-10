@@ -52,6 +52,7 @@ HantekDsoControl::HantekDsoControl(USBDevice *device)
     device->getModel()->applyRequirements(this);
 
     retrieveChannelLevelData();
+    if (specification->supportsCalibration) retrieveCalibrationData();
 }
 
 HantekDsoControl::~HantekDsoControl() {
@@ -138,6 +139,67 @@ Dso::ErrorCode HantekDsoControl::retrieveChannelLevelData() {
     memcpy(controlsettings.offsetLimit, controlsettings.cmdGetLimits.data(),
            sizeof(OffsetsPerGainStep) * specification->channels);
 
+    return Dso::ErrorCode::NONE;
+}
+
+unsigned char HantekDsoControl::applyCalData(unsigned char code, uint8_t cal) {
+    // SDK dsoGetChannelData semantics (docs/calibration.md §3.3):
+    // codes >= 0xFF pass through untouched, others are pedestal-subtracted
+    // and clamped at zero.
+    if (code >= 0xFF || cal == 0) return code;
+    if (code <= cal) return 0;
+    return (unsigned char)(code - cal);
+}
+
+Dso::ErrorCode HantekDsoControl::retrieveCalibrationData() {
+    if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
+    if (!specification->supportsCalibration) return Dso::ErrorCode::UNSUPPORTED;
+
+    const ControlCommand *cmd = getCommand(ControlCode::CONTROL_VALUE);
+    if (!cmd) return Dso::ErrorCode::UNSUPPORTED;
+
+    ControlCalData request;
+    int errorCode = device->controlRead(&request);
+    if (errorCode < 0) {
+        qWarning() << tr("Couldn't get calibration data from oscilloscope");
+        emit statusMessage(tr("Couldn't get calibration data from oscilloscope"), 0);
+        return Dso::ErrorCode::CONNECTION;
+    }
+
+    controlsettings.calData = request.getCalData();
+    controlsettings.calDataValid = true;
+    return Dso::ErrorCode::NONE;
+}
+
+Dso::ErrorCode HantekDsoControl::getCalData(uint8_t &cal) {
+    Dso::ErrorCode rc = retrieveCalibrationData();
+    if (rc == Dso::ErrorCode::NONE) cal = controlsettings.calData;
+    return rc;
+}
+
+Dso::ErrorCode HantekDsoControl::setCalData(uint8_t cal) {
+    if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
+    if (!specification->supportsCalibration) return Dso::ErrorCode::UNSUPPORTED;
+    if (cal == 0xFF) return Dso::ErrorCode::PARAMETER;
+
+    ControlCalData request;
+    request.setCalData(cal);
+    if (device->controlWrite(&request) < 0) {
+        qWarning() << tr("Couldn't set calibration data on oscilloscope");
+        emit statusMessage(tr("Couldn't set calibration data on oscilloscope"), 0);
+        return Dso::ErrorCode::CONNECTION;
+    }
+
+    // Read back and require equality (§6 step 6).
+    uint8_t readback = 0;
+    Dso::ErrorCode rc = getCalData(readback);
+    if (rc != Dso::ErrorCode::NONE) return rc;
+    if (readback != cal) {
+        qWarning() << tr("Calibration read-back mismatch: wrote %1, read %2").arg(cal).arg(readback);
+        emit statusMessage(tr("Calibration read-back mismatch"), 0);
+        return Dso::ErrorCode::CONNECTION;
+    }
+    // Cache already updated by getCalData() via retrieveCalibrationData().
     return Dso::ErrorCode::NONE;
 }
 
@@ -314,7 +376,11 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
             for (unsigned pos = 0; pos < result.data[channel].size();
                  ++pos, bufferPosition += specification->channels) {
                 if (bufferPosition >= totalSampleCount) bufferPosition %= totalSampleCount;
-                double dataBuf = (double)((int)(rawData[bufferPosition] - shiftDataBuf));
+                unsigned char code = rawData[bufferPosition];
+                // DSO-2150 zero-offset pedestal, applied host-side (§8.3).
+                if (specification->supportsCalibration && controlsettings.calDataValid)
+                    code = applyCalData(code, controlsettings.calData);
+                double dataBuf = (double)((int)(code - shiftDataBuf));
                 result.data[channel][pos] = (dataBuf / limit - offset) * gainStep;
             }
         }

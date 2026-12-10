@@ -131,4 +131,14 @@ struct ControlAcquireHardData : public ControlCommand {
 struct ControlGetLimits : public ControlCommand {
     ControlGetLimits(size_t channels);
 };
+
+/// \brief The DSO-2150 zero-offset calibration byte (CONTROL_VALUE selector 0x60).
+/// One data byte, shared by both channels; see docs/calibration.md §3.1/§3.3.
+struct ControlCalData : public ControlCommand {
+    ControlCalData();
+    /// \brief Calibration value, with the 0xFF erased sentinel mapped to 0.
+    uint8_t getCalData() const;
+    /// \brief Set the calibration value; 0xFF is reserved as sentinel, never written.
+    void setCalData(uint8_t cal);
+};
 }
