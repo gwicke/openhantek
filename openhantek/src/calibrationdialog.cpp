@@ -22,9 +22,9 @@ constexpr int kFrames = 16;
 /// bounds (in divisions): enough signal to fit gain, not so much that
 /// the point sits on the rails.
 constexpr double kMinDeflectionDiv = 0.5;
-constexpr double kMaxDeflectionDiv = 3.0;
+constexpr double kMaxDeflectionDiv = 3.5;
 /// Nominal anchor deflection (divs) used to generate covering voltages.
-constexpr double kAnchorDeflectionDiv = 2.5;
+constexpr double kAnchorDeflectionDiv = 3.4;
 } // namespace
 
 CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *settings, const QString &unitKey,
@@ -39,7 +39,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     // Covering voltages derived from the range table: start at the
     // smallest range, anchor at kAnchorDeflectionDiv; each next voltage
     // is anchored on the smallest range not covered by the previous one.
-    // For the 2150 (0.08..40 V/div) this yields {0.2, 1, 10, 100} V, partitioning
+    // For the 2150 (0.08..40 V/div) this yields {0.272, 2.72, 27.2, 136} V, partitioning
     // all 9 ranges with no overlaps missed and no sub-division deflections.
     for (int g = 0; g < (int)gainSteps.size();) {
         const double v = kAnchorDeflectionDiv * gainSteps[g];
