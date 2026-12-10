@@ -33,10 +33,19 @@ class QPushButton;
 /// a measurement until OK is pressed; finishing/skipping a step only
 /// presents the next step's instructions.
 ///
-/// Phases: Offset (grounded sweep, savable on its own) then Gain
-/// (covering voltages). After each phase the draft table is installed
-/// and the user's previous scope mode is restored as a live preview
-/// behind the dialog before saving is offered.
+/// Three independent sections, each savable on its own:
+///  1. Reset to factory defaults — host table back to identity (1,0).
+///  2. Offset calibration — grounded sweep; re-anchors b per range
+///     under the currently stored/draft gain factors a.
+///  3. Gain calibration — grounded reference sweep, covering-voltage
+///     sweeps, then a second grounded sweep so the zero is recomputed
+///     under the new gains (gain -> offset feedback) before solving.
+/// After each section the draft is installed and the user's previous
+/// scope mode restored as a live preview before saving is offered.
+/// Points are stored as raw pedestal-blocked centres, so the affine
+/// solve is absolute in that space and independent of whichever table
+/// happened to be installed while measuring — this is what makes
+/// repeated sections converge instead of mixing input spaces.
 class CalibrationDialog : public QDialog {
     Q_OBJECT
 
@@ -54,14 +63,14 @@ class CalibrationDialog : public QDialog {
     void onFinished(int candidate, int oldCal, double centreCh1, double centreCh2,
                     double offsetRealCh1, double offsetRealCh2);
     void onFailed(const QString &message);
-    void onStoreClicked();
-    void onStartClicked();
+    void onSaveClicked();
+    void onResetClicked();
+    void onOffsetClicked();
+    void onGainClicked();
     void onRestoreClicked();
     void onStepOk();
     void onStepSkip();
-    void onContinueToGain();
-    void onSaveOffset();
-    void onSaveGain();
+    void onCloseClicked();
 
   private:
     struct Point {
@@ -71,12 +80,19 @@ class CalibrationDialog : public QDialog {
     };
 
     enum class State { Idle, AwaitingOk, Measuring, Preview, Done };
-    enum class Phase { Offset, Gain };
+    enum class Phase { Reset, Offset, Gain };
+    /// Sub-stages of the gain section: reference zero, covering
+    /// voltages, then zero again so b is anchored under the new a.
+    enum class GainStage { ZeroRef, Voltages, ZeroAgain };
 
     void buildQueue();
+    void beginSection(Phase section);
+    void finishReset();
     void presentGroup();
     void measureNextInGroup();
     void finishPhase();
+    void discardUnsavedDraft();
+    void setSectionButtonsEnabled(bool enabled);
     void restorePreviousMode();
     void persistTable();
     void solveFromPoints();
@@ -97,31 +113,32 @@ class CalibrationDialog : public QDialog {
     QLabel *resultLabel;
     QDoubleSpinBox *voltageEdit;
     QProgressBar *progressBar;
-    QPushButton *startButton;
+    QPushButton *resetButton;
+    QPushButton *offsetButton;
+    QPushButton *gainButton;
     QPushButton *stepOkButton;
     QPushButton *stepSkipButton;
     QPushButton *restoreButton;
     QPushButton *storeButton;
-    QPushButton *continueButton;
     QPushButton *closeButton;
 
     State state = State::Idle;
     Phase phase = Phase::Offset;
+    GainStage gainStage = GainStage::ZeroRef;
+    bool previewSaved = true;
     int channels = 2;
     QVector<double> gainSteps;                       ///< V/div per gainId
     QVector<double> coveringVoltages;                ///< generated nominal voltages
     QVector<Point> queue;
     size_t stepIndex = 0;
-    int pass = 0;                                    ///< 0 = first solve, 1 = iteration
     QMap<double, double> enteredVoltage;             ///< nominal -> user-entered actual volts
     QSet<double> skippedVoltage;                     ///< nominal voltages the user skipped
-    QVector<QVector<double>> zeroIn;                 ///< [ch][gainId] pedestal-applied zero centre
-    QVector<QVector<double>> gainPtIn;               ///< [ch][gainId] pedestal-applied centre at targetV
+    QVector<QVector<double>> zeroPed;                ///< [ch][gainId] pedestal-blocked raw zero centre
+    QVector<QVector<double>> gainPtPed;              ///< [ch][gainId] pedestal-blocked raw centre at targetV
     QVector<QVector<double>> gainPtTarget;           ///< [ch][gainId] target volts of gain point
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;
-    bool procedureDone = false;
 };
