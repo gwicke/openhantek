@@ -52,6 +52,10 @@ HantekDsoControl::HantekDsoControl(USBDevice *device)
     // Apply special requirements by the devices model
     device->getModel()->applyRequirements(this);
 
+    // Identity per-range correction until a unit's table is loaded (§9).
+    controlsettings.gainCalibration.assign(
+        specification->channels, std::vector<QPair<double, double>>(specification->gain.size(), qMakePair(1.0, 0.0)));
+
     retrieveChannelLevelData();
     if (specification->supportsCalibration) retrieveCalibrationData();
 }
@@ -489,7 +493,15 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
                 // DSO-2150 zero-offset pedestal, applied host-side (§8.3).
                 if (specification->supportsCalibration && controlsettings.calDataValid)
                     code = applyCalData(code, controlsettings.calData);
-                double dataBuf = (double)((int)(code - shiftDataBuf));
+                double dataBuf = (double)((int)code);
+                // Per-range host-side affine correction in code space (§9),
+                // before offsetReal/gainStep conversion. Identity if unmeasured.
+                if (specification->supportsCalibration && channel < controlsettings.gainCalibration.size() &&
+                    gainID < controlsettings.gainCalibration[channel].size()) {
+                    const auto &[a, b] = controlsettings.gainCalibration[channel][gainID];
+                    dataBuf = a * dataBuf + b;
+                }
+                dataBuf -= shiftDataBuf;
                 result.data[channel][pos] = (dataBuf / limit - offset) * gainStep;
             }
         }

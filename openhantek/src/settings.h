@@ -40,6 +40,12 @@ class DsoSettings {
     /// \brief Remember a calibration stored on the device for \a key.
     void setCalibrationFor(const QString &key, int value);
 
+    /// Per-range host-side affine correction in code space,
+    /// code' = a*code + b, keyed by unit/channel/gainId
+    /// (docs/calibration.md §9). Returns identity (1,0) when unset.
+    QPair<double, double> gainCalibrationFor(const QString &key, int channel, int gainId) const;
+    void setGainCalibrationFor(const QString &key, int channel, int gainId, double a, double b);
+
   private:
     std::unique_ptr<QSettings> store = std::unique_ptr<QSettings>(new QSettings);
 };

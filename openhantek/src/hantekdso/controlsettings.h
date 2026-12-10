@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QPair>
+
 #include "enums.h"
 #include "hantekprotocol/types.h"
 #include "hantekprotocol/bulkcode.h"
@@ -66,5 +68,9 @@ struct ControlSettings {
     /// Applied host-side in convertRawDataToSamples; see docs/calibration.md §8.3.
     uint8_t calData = 0;
     bool calDataValid = false;
+    /// Per-(channel,gainId) code-space affine correction (§9):
+    /// code' = a*code + b. Identity (1,0) by default / when unmeasured.
+    /// Indexed [channel][gainId], sized to the specification.
+    std::vector<std::vector<QPair<double, double>>> gainCalibration;
 };
 }

@@ -326,3 +326,20 @@ void DsoSettings::setCalibrationFor(const QString &key, int value) {
     store->setValue(QString("calibration/%1/date").arg(key), QDateTime::currentDateTime().toString(Qt::ISODate));
     store->sync();
 }
+
+QPair<double, double> DsoSettings::gainCalibrationFor(const QString &key, int channel, int gainId) const {
+    if (key.isEmpty()) return qMakePair(1.0, 0.0);
+    const QString base = QString("calibration/%1/gain/%2/%3").arg(key).arg(channel).arg(gainId);
+    const double a = store->value(base + "/a", 1.0).toDouble();
+    const double b = store->value(base + "/b", 0.0).toDouble();
+    return qMakePair(a, b);
+}
+
+void DsoSettings::setGainCalibrationFor(const QString &key, int channel, int gainId, double a, double b) {
+    if (key.isEmpty()) return;
+    const QString base = QString("calibration/%1/gain/%2/%3").arg(key).arg(channel).arg(gainId);
+    store->setValue(base + "/a", a);
+    store->setValue(base + "/b", b);
+    store->setValue(base + "/date", QDateTime::currentDateTime().toString(Qt::ISODate));
+    store->sync();
+}
