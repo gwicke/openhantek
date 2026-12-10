@@ -138,6 +138,7 @@ class HantekDsoControl : public QObject {
     /// Snapshot of user settings to restore after measurement.
     struct CalSavedSettings {
         double gain[2] = {0, 0};
+        double offset[2] = {0, 0};
         unsigned recordLengthId = 0;
         Dso::TriggerMode triggerMode = Dso::TriggerMode::HARDWARE_SOFTWARE;
         bool wasSampling = false;

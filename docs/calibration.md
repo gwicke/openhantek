@@ -415,8 +415,12 @@ Status at time of writing: **implemented and hardware-tested**
 per-unit host persistence). Hardware findings so far: the `0xA2/0x60`
 get/set works, the device byte **persists across restart** (§7.2
 closed — it survives in the device), and the candidate is the
-grounded centre **minus mid-scale 0x80** (a centre of ~135 with
-stock byte 5; factory range 0–10 confirmed plausible). §8.6 items
+grounded centre measured **relative to the currently applied
+byte** (`candidate = oldCal + centre − renderedZeroCode`, where
+renderedZeroCode is `offsetReal·255` at the measurement settings;
+a centre of ~135 with stock byte 5 rendered µV-near-zero, so the
+correct candidate stays ≈5 — absolute `centre−0x80` overshot to 7
+and worsened the offset to −50/−12 mV). §8.6 items
 remaining: bmRequestType on the wire (§7.1, works with our
 `0xC2/0x42` construction), double-subtraction (§7.4 — our host-side
 subtraction with a small byte renders correctly, so firmware does

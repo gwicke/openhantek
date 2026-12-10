@@ -227,11 +227,14 @@ void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> 
 
     const double c1 = medianOf(calibrationRawCodes[0]);
     const double c2 = channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
-    // Raw codes are centred on mid-scale (0x80): a grounded input sits at
-    // ~0x80 + pedestal, so the candidate byte is the excess over mid-scale,
-    // not the centre itself (docs/calibration.md §6, verified on hardware:
-    // centre ~135 with stock byte 5). Factory trims are 0..10.
-    int candidate = (int)std::lround(std::max(c1, c2)) - 0x80;
+    // Correction is relative to the byte currently applied: changing it by
+    // delta shifts rendered codes by -delta. A delta of
+    // (centre - renderedZeroCode) would put the grounded centre exactly on
+    // rendered zero. centre-0x80 was wrong (rendered zero at offset 0.5 is
+    // offsetReal*255, not 128, and varies with gain/offset table).
+    const int zeroCode = (int)std::lround(controlsettings.voltage[0].offsetReal * 255.0);
+    const int oldCal = controlsettings.calDataValid ? controlsettings.calData : 0;
+    int candidate = oldCal + (int)std::lround(std::max(c1, c2)) - zeroCode;
     candidate = qBound(0, candidate, 0xFE);
     emit calibrationProgress(calibrationFramesDone, calibrationFramesWanted, c1, c2, candidate);
 
@@ -250,6 +253,7 @@ void HantekDsoControl::startCalibration(int frames) {
     calibrationWasSampling = sampling;
     for (unsigned ch = 0; ch < specification->channels; ++ch)
         calSaved.gain[ch] = specification->gain[controlsettings.voltage[ch].gain].gainSteps;
+    for (unsigned ch = 0; ch < specification->channels; ++ch) calSaved.offset[ch] = controlsettings.voltage[ch].offset;
     calSaved.recordLengthId = controlsettings.recordLengthId;
     calSaved.triggerMode = controlsettings.trigger.mode;
 
@@ -288,16 +292,17 @@ void HantekDsoControl::calibrationFinish() {
 
     const double c1 = medianOf(calibrationRawCodes[0]);
     const double c2 = specification->channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
-    int candidate = (int)std::lround(std::max(c1, c2)) - 0x80;
-    candidate = qBound(0, candidate, 0xFE);
     const int oldCal = controlsettings.calDataValid ? controlsettings.calData : 0;
+    const int zeroCode = (int)std::lround(controlsettings.voltage[0].offsetReal * 255.0);
+    int candidate = oldCal + (int)std::lround(std::max(c1, c2)) - zeroCode;
+    candidate = qBound(0, candidate, 0xFE);
 
     // Restore the user's scope configuration before reporting; nothing
     // has been written to the device byte yet.
     enableSampling(false);
     for (unsigned ch = 0; ch < specification->channels; ++ch) {
         setGain(ch, calSaved.gain[ch]);
-        setOffset(ch, 0.5);
+        setOffset(ch, calSaved.offset[ch]);
     }
     setRecordLength(calSaved.recordLengthId);
     setTriggerMode(calSaved.triggerMode);
@@ -312,7 +317,7 @@ void HantekDsoControl::cancelCalibration() {
     enableSampling(false);
     for (unsigned ch = 0; ch < specification->channels; ++ch) {
         setGain(ch, calSaved.gain[ch]);
-        setOffset(ch, 0.5);
+        setOffset(ch, calSaved.offset[ch]);
     }
     setRecordLength(calSaved.recordLengthId);
     setTriggerMode(calSaved.triggerMode);

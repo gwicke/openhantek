@@ -132,11 +132,12 @@ void CalibrationDialog::onFinished(int newCandidate, int old, int centreCh1, int
     progressBar->setValue(progressBar->maximum());
 
     QString text = tr("CH1 grounded centre: %1 codes\nCH2 grounded centre: %2 codes\n"
-                      "Current calibration: %3\nSuggested calibration: %4")
+                      "Current calibration: %3\nSuggested calibration: %4 (delta %+d)")
                        .arg(centreCh1)
                        .arg(centreCh2)
                        .arg(oldCal)
-                       .arg(candidate);
+                       .arg(candidate)
+                       .arg(candidate - oldCal);
     if (candidate > 0x30)
         text += tr("\n\nWarning: this value is far outside the documented factory range (0–10) and cannot be stored. "
                    "A signal may still be connected, or the analog front end may be faulty.");
