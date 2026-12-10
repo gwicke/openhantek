@@ -528,13 +528,47 @@ default (double-subtraction would be worse than none).
 
 ### 8.5 Persistence (§6 step 8, §5 unknown)
 
-Store the last-written value + date + V/div + coupling + VID/PID in
-`DsoSettings` (QSettings, next to existing scope settings). On
-connect for the 2150, `getCalData` and compare: warn (status message,
-not a modal) on mismatch or on `0xFF` sentinel. The host-side copy
-also covers the case where the device byte does not survive a
-power-cycle: re-apply the stored value explicitly (user-confirmed)
-rather than silently writing firmware state at startup.
+Store calibration host-side in `DsoSettings` (QSettings, next to
+existing scope settings), keyed per physical unit — **not** one
+global value — because the device-side byte's persistence across a
+power-cycle is unproven (§5, §7.2: it may live in 8051 RAM rather
+than an I2C EEPROM, and the firmware is re-uploaded on every plug
+in). If the on-hardware test (§8.6.2) shows it *does* survive, the
+host copy is merely a backup/audit record; until then it is the
+source of truth and the device byte must be re-applied
+(user-confirmed, never silently at startup) after a mismatch.
+
+Keying, in order of preference:
+
+1. **USB iSerialNumber string** (descriptor index from
+   `libusb_get_device_descriptor`), if the 2150 exposes one —
+   `[verify]`: nothing in this tree reads a serial today, and the
+   `0xFF` sentinel (§2) suggests at least some storage is
+   unprogrammed on some units. `RawDevicesListModel` already has a
+   `readUSBdescriptor()` helper pattern to reuse after
+   `libusb_open`. Note the EZ-USB re-enumerates VID `04B4 -> 04B5`
+   when firmware loads, so read the serial **after** firmware upload
+   (in `USBDevice::connectDevice` / `HantekDsoControl`, not during
+   device selection).
+2. **Fallback when there is no serial:** composite of model ID +
+   VID/PID + the firmware `VALUE_DEVICEADDRESS` byte (`0xA2/0x0a`,
+   §8.1's sibling selector — a 1-byte *device address*, not a
+   serial, see `controlvalue.h`; useful only as a tiebreak), plus
+   **the topology port-path ID we already compute**
+   (`USBDevice::computeUSBdeviceID` = `libusb_get_port_numbers`,
+   `usbdevice.cpp`) under a clearly-labelled `unmanaged:<portpath>`
+   key. That ID identifies *where* the unit is plugged in, not
+   *which* unit it is: two 2150s swapped between ports would swap
+   keys. Acceptable as a single-scope convenience (the common case
+   is one scope on one machine), but the dialog/settings text must
+   say so, and a key collision on connect (device byte disagrees
+   with the stored value) must warn rather than overwrite.
+
+Per-unit record: `{cal, date, V/div, coupling, VID/PID, serial-or-
+portpath-key}` under a `calibration/<key>` QSettings group. On
+connect for the 2150: `getCalData`, look up by serial (else
+port-path), compare — warn (status message, not a modal) on
+mismatch or on the `0xFF` sentinel, and offer re-apply.
 
 ### 8.6 Verification (§7 items, on hardware)
 
