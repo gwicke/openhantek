@@ -34,6 +34,8 @@ class CalibrationDialog : public QDialog {
     void onFinished(int candidate, int oldCal, int centreCh1, int centreCh2);
     void onFailed(const QString &message);
     void onStoreClicked();
+    void onStartClicked();
+    void onRestoreClicked();
 
   private:
     HantekDsoControl *dsoControl;
@@ -43,6 +45,8 @@ class CalibrationDialog : public QDialog {
     QLabel *statusLabel;
     QLabel *resultLabel;
     QProgressBar *progressBar;
+    QPushButton *startButton;
+    QPushButton *restoreButton;
     QPushButton *storeButton;
     QPushButton *closeButton;
 

@@ -28,6 +28,9 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     prompt->setWordWrap(true);
     layout->addWidget(prompt);
 
+    startButton = new QPushButton(tr("Start calibration"), this);
+    layout->addWidget(startButton);
+
     statusLabel = new QLabel(tr("Current calibration: %1").arg(dsoControl->getCalDataCached()), this);
     layout->addWidget(statusLabel);
 
@@ -41,6 +44,9 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     layout->addWidget(resultLabel);
 
     auto *buttonRow = new QHBoxLayout;
+    restoreButton = new QPushButton(tr("Restore previous"), this);
+    restoreButton->setEnabled(false);
+    buttonRow->addWidget(restoreButton);
     storeButton = new QPushButton(tr("Calibrate & store"), this);
     storeButton->setEnabled(false);
     closeButton = new QPushButton(tr("Close"), this);
@@ -51,12 +57,14 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(dsoControl, &HantekDsoControl::calibrationProgress, this, &CalibrationDialog::onProgress);
     connect(dsoControl, &HantekDsoControl::calibrationFinished, this, &CalibrationDialog::onFinished);
     connect(dsoControl, &HantekDsoControl::calibrationFailed, this, &CalibrationDialog::onFailed);
+    connect(startButton, &QPushButton::clicked, this, &CalibrationDialog::onStartClicked);
+    connect(restoreButton, &QPushButton::clicked, this, &CalibrationDialog::onRestoreClicked);
     connect(storeButton, &QPushButton::clicked, this, &CalibrationDialog::onStoreClicked);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
 
-    measuring = true;
-    statusLabel->setText(tr("Measuring grounded inputs…"));
-    QMetaObject::invokeMethod(dsoControl, "startCalibration", Qt::QueuedConnection, Q_ARG(int, 16));
+    statusLabel->setText(
+        tr("Ready — press “Start calibration” when the inputs are grounded. Nothing runs until then."));
+    startButton->setFocus();
 }
 
 CalibrationDialog::~CalibrationDialog() {
@@ -70,6 +78,40 @@ void CalibrationDialog::reject() {
     if (measuring) dsoControl->cancelCalibration();
     measuring = false;
     QDialog::reject();
+}
+
+void CalibrationDialog::onStartClicked() {
+    if (measuring) return;
+    candidate = -1;
+    measuring = true;
+    startButton->setEnabled(false);
+    storeButton->setEnabled(false);
+    progressBar->setValue(0);
+    statusLabel->setText(tr("Measuring grounded inputs…"));
+    QMetaObject::invokeMethod(dsoControl, "startCalibration", Qt::QueuedConnection, Q_ARG(int, 16));
+}
+
+void CalibrationDialog::onRestoreClicked() {
+    const int previous = settings ? settings->calibrationFor(unitKey) : -1;
+    if (previous < 0) {
+        QMessageBox::warning(this, tr("Restore previous calibration"),
+                             tr("No previous calibration is stored for this device."));
+        return;
+    }
+    uint8_t value = static_cast<uint8_t>(previous);
+    Dso::ErrorCode rc = Dso::ErrorCode::CONNECTION;
+    QMetaObject::invokeMethod(
+        dsoControl,
+        [this, value, &rc]() { rc = dsoControl->setCalData(value); },
+        Qt::BlockingQueuedConnection);
+    if (rc == Dso::ErrorCode::NONE) {
+        oldCal = previous;
+        statusLabel->setText(tr("Previous calibration %1 restored and verified.").arg(previous));
+        resultLabel->setText(tr("Restored: %1").arg(previous));
+    } else {
+        QMessageBox::warning(this, tr("Restore previous calibration"),
+                             tr("Couldn't restore the previous calibration on the oscilloscope."));
+    }
 }
 
 void CalibrationDialog::onProgress(int framesDone, int framesTotal, double centreCh1, double centreCh2, int candidate) {
@@ -95,16 +137,20 @@ void CalibrationDialog::onFinished(int newCandidate, int old, int centreCh1, int
                        .arg(centreCh2)
                        .arg(oldCal)
                        .arg(candidate);
-    if (candidate > 0x7F)
-        text += tr("\n\nWarning: this value is far outside the documented factory range (0–10). "
+    if (candidate > 0x30)
+        text += tr("\n\nWarning: this value is far outside the documented factory range (0–10) and cannot be stored. "
                    "A signal may still be connected, or the analog front end may be faulty.");
     if (std::abs(centreCh1 - centreCh2) > 4)
         text += tr("\n\nNote: the two channel centres differ by more than 4 codes. "
                    "The device has a single shared calibration byte and cannot correct both exactly.");
-    statusLabel->setText(tr("Measurement complete — nothing stored yet."));
+    const bool plausible = candidate <= 0x30;
+    statusLabel->setText(plausible ? tr("Measurement complete — nothing stored yet. Review, then store.")
+                                   : tr("Measurement complete — candidate implausible, storing disabled."));
     resultLabel->setText(text);
-    storeButton->setEnabled(true);
-    storeButton->setFocus();
+    storeButton->setEnabled(plausible);
+    restoreButton->setEnabled(settings && settings->calibrationFor(unitKey) >= 0);
+    startButton->setEnabled(true);
+    if (plausible) storeButton->setFocus(); else startButton->setFocus();
 }
 
 void CalibrationDialog::onFailed(const QString &message) {

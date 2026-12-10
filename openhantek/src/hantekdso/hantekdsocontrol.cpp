@@ -181,7 +181,7 @@ Dso::ErrorCode HantekDsoControl::getCalData(uint8_t &cal) {
 Dso::ErrorCode HantekDsoControl::setCalData(uint8_t cal) {
     if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
     if (!specification->supportsCalibration) return Dso::ErrorCode::UNSUPPORTED;
-    if (cal == 0xFF) return Dso::ErrorCode::PARAMETER;
+    if (cal == 0xFF || cal > CALIBRATION_MAX_PLAUSIBLE) return Dso::ErrorCode::PARAMETER;
 
     ControlCalData request;
     request.setCalData(cal);
@@ -227,7 +227,11 @@ void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> 
 
     const double c1 = medianOf(calibrationRawCodes[0]);
     const double c2 = channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
-    int candidate = (int)std::lround(std::max(c1, c2));
+    // Raw codes are centred on mid-scale (0x80): a grounded input sits at
+    // ~0x80 + pedestal, so the candidate byte is the excess over mid-scale,
+    // not the centre itself (docs/calibration.md §6, verified on hardware:
+    // centre ~135 with stock byte 5). Factory trims are 0..10.
+    int candidate = (int)std::lround(std::max(c1, c2)) - 0x80;
     candidate = qBound(0, candidate, 0xFE);
     emit calibrationProgress(calibrationFramesDone, calibrationFramesWanted, c1, c2, candidate);
 
@@ -284,7 +288,7 @@ void HantekDsoControl::calibrationFinish() {
 
     const double c1 = medianOf(calibrationRawCodes[0]);
     const double c2 = specification->channels > 1 ? medianOf(calibrationRawCodes[1]) : c1;
-    int candidate = (int)std::lround(std::max(c1, c2));
+    int candidate = (int)std::lround(std::max(c1, c2)) - 0x80;
     candidate = qBound(0, candidate, 0xFE);
     const int oldCal = controlsettings.calDataValid ? controlsettings.calData : 0;
 

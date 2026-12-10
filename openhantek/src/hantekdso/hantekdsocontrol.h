@@ -75,6 +75,11 @@ class HantekDsoControl : public QObject {
     /// Return the associated usb device.
     const USBDevice *getDevice() const;
 
+    /// Calibration values above this are implausible for a real device
+    /// (factory trims are 0..10, docs/calibration.md §3.3) and are
+    /// rejected by setCalData as a sanity guard against bad measurements.
+    static constexpr int CALIBRATION_MAX_PLAUSIBLE = 0x30;
+
     /// \brief Gets the speed of the connection.
     /// \return The ::ConnectionSpeed of the USB connection.
     int getConnectionSpeed() const;
