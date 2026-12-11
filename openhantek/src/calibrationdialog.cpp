@@ -132,8 +132,11 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     stepOkButton->setEnabled(false);
     stepSkipButton = new QPushButton(tr("Skip this voltage"), this);
     stepSkipButton->setEnabled(false);
+    repeatButton = new QPushButton(tr("Repeat last point"), this);
+    repeatButton->setEnabled(false);
     stepColumn->addWidget(stepOkButton);
     stepColumn->addWidget(stepSkipButton);
+    stepColumn->addWidget(repeatButton);
     layout->addLayout(stepColumn);
 
     statusLabel = new QLabel(tr("Device byte (shared, untouched): %1").arg(dsoControl->getCalDataCached()), this);
@@ -183,6 +186,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(unifiedButton, &QPushButton::clicked, this, &CalibrationDialog::onUnifiedClicked);
     connect(stepOkButton, &QPushButton::clicked, this, &CalibrationDialog::onStepOk);
     connect(stepSkipButton, &QPushButton::clicked, this, &CalibrationDialog::onStepSkip);
+    connect(repeatButton, &QPushButton::clicked, this, &CalibrationDialog::onStepRepeat);
     connect(restoreButton, &QPushButton::clicked, this, &CalibrationDialog::onRestoreClicked);
     connect(storeButton, &QPushButton::clicked, this, &CalibrationDialog::onSaveClicked);
     connect(closeButton, &QPushButton::clicked, this, &CalibrationDialog::onCloseClicked);
@@ -191,6 +195,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     // section is running.
     stepOkButton->hide();
     stepSkipButton->hide();
+    repeatButton->hide();
     progressBar->hide();
     statusLabel->setText(tr("Ready — choose a section, then follow its step instructions."));
     showSectionList();
@@ -247,6 +252,7 @@ void CalibrationDialog::hideSectionList() {
     resultLabel->clear();
     stepOkButton->show();
     stepSkipButton->show();
+    repeatButton->show();
     progressBar->show();
     voltageEdit->hide();
 }
@@ -260,6 +266,7 @@ void CalibrationDialog::showSectionList() {
     setSectionButtonsEnabled(true);
     stepOkButton->hide();
     stepSkipButton->hide();
+    repeatButton->hide();
     voltageEdit->hide();
     progressBar->hide();
     resultLabel->clear();
@@ -426,6 +433,7 @@ QString CalibrationDialog::summaryText() const {
 void CalibrationDialog::presentGroup() {
     stepOkButton->setEnabled(false);
     stepSkipButton->setEnabled(false);
+    repeatButton->setEnabled(false);
     voltageEdit->hide();
 
     if (stepIndex >= (size_t)queue.size()) {
@@ -542,6 +550,7 @@ void CalibrationDialog::presentGroup() {
         stepSkipButton->setEnabled(true);
     }
     state = State::AwaitingOk;
+    stepOkButton->setText(tr("OK — measure"));
     stepOkButton->setEnabled(true);
     stepOkButton->setFocus();
 }
@@ -557,6 +566,7 @@ void CalibrationDialog::measureNextInGroup() {
     state = State::Measuring;
     stepOkButton->setEnabled(false);
     stepSkipButton->setEnabled(false);
+    repeatButton->setEnabled(true);
     voltageEdit->hide();
     statusLabel->setText(phase == Phase::Unified
                              ? tr("Full calibration: %1, bias %2 div…").arg(rangeLabel(point.gainId))
@@ -567,6 +577,14 @@ void CalibrationDialog::measureNextInGroup() {
 }
 
 void CalibrationDialog::onStepOk() {
+    if (state == State::Done) {
+        // Continue after a repeat: present the next group (which may
+        // be the in-flight group's remaining points or the next
+        // preparation). presentGroup restores the OK label.
+        state = State::AwaitingOk;
+        presentGroup();
+        return;
+    }
     if (state != State::AwaitingOk || stepIndex >= (size_t)queue.size()) return;
     Point point = queue[stepIndex];
 
@@ -600,6 +618,38 @@ void CalibrationDialog::onStepOk() {
         point = queue[stepIndex];
     }
     measureNextInGroup();
+}
+
+void CalibrationDialog::onStepRepeat() {
+    // Re-measure the last completed point without disturbing the rest
+    // of the pass: same input preparation is still applied on the
+    // device, so just re-run the measurement; onFinished overwrites
+    // the stored centre for that (range, bias, voltage) slot.
+    if (!hasLastPoint) return;
+    if (state == State::Measuring) {
+        // Abort the in-flight collection; its calibrationFinished (if
+        // emitted after cancel) is dropped by the state check below
+        // via `repeating` -- here we simply cancel and re-measure the
+        // current queue point instead.
+        dsoControl->cancelCalibration();
+        repeatButton->setEnabled(false);
+        if (stepIndex < (size_t)queue.size())
+            measureNextInGroup();
+        return;
+    }
+    if (state != State::Done) return;
+    repeatButton->setEnabled(false);
+    configureForPoint(lastPoint);
+    repeating_ = true;
+    state = State::Measuring;
+    stepOkButton->setEnabled(false);
+    stepSkipButton->setEnabled(false);
+    repeatButton->setEnabled(true);
+    statusLabel->setText(tr("Repeating %1, bias %2 div…")
+                             .arg(rangeLabel(lastPoint.gainId))
+                             .arg(lastPoint.biasDivs >= 0 ? QStringLiteral("+") + QString::number(lastPoint.biasDivs)
+                                                          : QString::number(lastPoint.biasDivs)));
+    QMetaObject::invokeMethod(dsoControl, "measureCalibrationPoint", Qt::QueuedConnection, Q_ARG(int, kFrames));
 }
 
 void CalibrationDialog::onStepSkip() {
@@ -993,6 +1043,8 @@ void CalibrationDialog::beginSection(Phase section) {
         for (int ch = 0; ch < channels; ++ch)
             currentGainIds.append((int)settings->scope.voltage[ch].gainStepIndex);
     }
+    hasLastPoint = false;
+    repeating_ = false;
     storeButton->setEnabled(false);
     hideSectionList();
     if (phase == Phase::Reset) {
@@ -1066,11 +1118,21 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
                                    double offsetRealCh2) {
     progressBar->setValue(progressBar->maximum());
     if (state != State::Measuring || stepIndex >= (size_t)queue.size()) return;
-    const Point point = queue[stepIndex++];
+    // A repeat re-measures lastPoint without consuming the queue:
+    // route the result into the same storage slots, then stop.
+    const bool isRepeat = repeating_;
+    const Point point = isRepeat ? lastPoint : queue[stepIndex++];
     const int g = point.gainId;
     const double centres[2] = {centreCh1, centreCh2};
     const double offsets[2] = {offsetRealCh1, offsetRealCh2};
     for (int ch = 0; ch < channels; ++ch) pointOffsetReal[ch][g] = offsets[ch];
+    // Point completed and stored: it can be repeated from Done state
+    // (same input preparation still applied; nothing reconfigured
+    // until the next point or group boundary).
+    lastPoint = point;
+    hasLastPoint = true;
+    state = State::Done;
+    repeatButton->setEnabled(true);
     for (int ch = 0; ch < channels; ++ch) {
         const double ped = pedBlock(centres[ch]);
         if (phase == Phase::Unified) {
@@ -1123,6 +1185,25 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
                    ch, gc, ped, tgt, point.targetV, tgt);
         }
         else { gainPtPed[ch][g] = ped; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
+    }
+    if (isRepeat) {
+        // Repeat complete: slot overwritten, stay parked on this point
+        // (Done) so it can be repeated again or OK'd past. The queue
+        // was not consumed; presenting the next group resumes the pass
+        // exactly where it left off -- but presentGroup would re-show
+        // instructions for the *next* point. Instead, park in Done with
+        // the pass state intact: the user presses OK (stepOk) to move
+        // on -- handled in onStepOk for Done state.
+        repeating_ = false;
+        state = State::Done;
+        stepOkButton->setEnabled(true);
+        stepOkButton->setText(tr("OK — continue"));
+        stepOkButton->setFocus();
+        statusLabel->setText(tr("Repeated %1, bias %2 div. Press OK to continue the pass.")
+                                 .arg(rangeLabel(point.gainId))
+                                 .arg(point.biasDivs >= 0 ? QStringLiteral("+") + QString::number(point.biasDivs)
+                                                          : QString::number(point.biasDivs)));
+        return;
     }
     // Unified calibration chains back-to-back only within one input
     // preparation. Any input change -- a different voltage, a polarity

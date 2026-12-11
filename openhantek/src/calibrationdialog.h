@@ -64,6 +64,7 @@ class CalibrationDialog : public QDialog {
     void onRestoreClicked();
     void onStepOk();
     void onStepSkip();
+    void onStepRepeat();
     void onCloseClicked();
 
   private:
@@ -75,7 +76,7 @@ class CalibrationDialog : public QDialog {
         int voltSlot = -1; ///< Unified only: covering-voltage slot (signed set), -1 = grounded
     };
 
-    enum class State { Idle, AwaitingOk, Measuring };
+    enum class State { Idle, AwaitingOk, Measuring, Done };
     enum class Phase { Reset, PointGain, Unified };
     /// Sub-stages of the unified section, in convergence order:
     /// grounded reference sweep at every bias knot (slope anchor,
@@ -127,6 +128,7 @@ class CalibrationDialog : public QDialog {
     QPushButton *unifiedButton;
     QPushButton *stepOkButton;
     QPushButton *stepSkipButton;
+    QPushButton *repeatButton;
     QPushButton *restoreButton;
     QPushButton *storeButton;
     QPushButton *closeButton;
@@ -187,4 +189,7 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;
+    Point lastPoint;          ///< last completed point (for Repeat)
+    bool hasLastPoint = false;
+    bool repeating_ = false;  ///< in-flight measurement is a repeat of lastPoint
 };
