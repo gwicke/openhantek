@@ -69,6 +69,8 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     biasProbePed = QVector<QVector<QVector<double>>>(
         channels, QVector<QVector<double>>(nG, QVector<double>(nBiasSlots, std::nan(""))));
     biasProbeOffsetReal = biasProbePed;
+    biasRefPed = biasProbePed;
+    biasRefOffsetReal = biasProbePed;
     biasVoltPed = QVector<QVector<QVector<QVector<double>>>>(
         channels, QVector<QVector<QVector<double>>>(
                       nG, QVector<QVector<double>>(nBiasSlots,
@@ -289,12 +291,12 @@ void CalibrationDialog::buildQueue() {
     const int nG = (int)gainSteps.size();
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
     if (phase == Phase::Unified) {
-        // One unified pass produces offset + gain + bias at once.
-        // Stage Voltages: for each covering voltage (prompted once,
-        // skippable), every range it fits (0.5-3.5 div) x every bias
-        // knot. The 0-div knot at a voltage is also that range's
-        // centred gain point. Stage Grounded: every range x every
-        // bias knot at zero; its 0-div knot is the centred zero.
+        // One unified pass produces offset + gain + bias at once, in
+        // convergence order: GroundedRef (slope anchor) -> Voltages
+        // (per covering voltage, prompted once, skippable; every
+        // range it fits x every bias knot; 0-div knot doubles as the
+        // centred gain point) -> Grounded (zero re-anchor; 0-div
+        // knot doubles as the centred zero).
         if (unifiedStage == UnifiedStage::Voltages) {
             for (double v : coveringVoltages) {
                 if (skippedVoltage.contains(v)) continue;
@@ -307,7 +309,7 @@ void CalibrationDialog::buildQueue() {
                     for (int d : kBiasProbeDivs) queue.append({g, v, false, d, voltSlot});
                 }
             }
-        } else {
+        } else { // GroundedRef and Grounded share the same queue shape
             for (int g = 0; g < nG; ++g)
                 for (int d : kBiasProbeDivs) queue.append({g, 0.0, true, d, -1});
         }
@@ -425,9 +427,19 @@ void CalibrationDialog::presentGroup() {
     const QString ranges = rangeNames.join(QStringLiteral(", "));
 
     if (phase == Phase::Unified) {
-        if (unifiedStage == UnifiedStage::Voltages) {
+        if (unifiedStage == UnifiedStage::GroundedRef) {
             stepLabel->setText(
-                tr("Full calibration (offset + gain + bias), stage 1 of 2 — nominal voltages:\n"
+                tr("Full calibration (offset + gain + bias), stage 1 of 3 — grounded reference:\n"
+                   "Prepare: disconnect both inputs (or fit GND leads), coupling DC, "
+                   "and leave them alone.\n"
+                   "Press OK once: every range is swept at DC bias -3..+3 div "
+                   "(%1 points per channel) with no further prompts. This grounded "
+                   "reference anchors the gain slopes measured next. "
+                   "Do not touch the inputs while it runs; close the dialog to abort.")
+                    .arg((int)gainSteps.size() * 7));
+        } else if (unifiedStage == UnifiedStage::Voltages) {
+            stepLabel->setText(
+                tr("Full calibration, stage 2 of 3 — nominal voltages:\n"
                    "Prepare: dial in approx. %1 DC on both channels (check it on your "
                    "multimeter at the scope input), coupling DC, and leave it alone.\n"
                    "Enter the exact voltage below, then press OK once: the scope sweeps "
@@ -441,7 +453,7 @@ void CalibrationDialog::presentGroup() {
             stepSkipButton->setEnabled(true);
         } else {
             stepLabel->setText(
-                tr("Full calibration, stage 2 of 2 — grounded:\n"
+                tr("Full calibration, stage 3 of 3 — grounded:\n"
                    "Prepare: disconnect both inputs (or fit GND leads), coupling DC, "
                    "and leave them alone.\n"
                    "Press OK once: every range is re-swept at DC bias -3..+3 div "
@@ -588,10 +600,17 @@ void CalibrationDialog::restorePreviousMode() {
 }
 
 void CalibrationDialog::finishPhase() {
+    if (phase == Phase::Unified && unifiedStage == UnifiedStage::GroundedRef) {
+        unifiedStage = UnifiedStage::Voltages;
+        buildQueue();
+        statusLabel->setText(tr("Grounded reference captured. Now the nominal voltages."));
+        presentGroup();
+        return;
+    }
     if (phase == Phase::Unified && unifiedStage == UnifiedStage::Voltages) {
         unifiedStage = UnifiedStage::Grounded;
         buildQueue();
-        statusLabel->setText(tr("Voltages captured. Now the grounded sweep."));
+        statusLabel->setText(tr("Voltages captured. Now the final grounded sweep."));
         presentGroup();
         return;
     }
@@ -666,7 +685,8 @@ QString CalibrationDialog::solveUnified() {
     //  2. bias knots A(f), B(f) per (channel, range), anchored on that
     //     centred affine: grounded centre pins B(f), and A(f) is a
     //     grounded-anchored least-squares slope over every entered
-    //     voltage measured at that knot:
+    //     voltage measured at that knot (slope anchored on the
+    //     stage-1 grounded reference centre of the same knot):
     //        A(f) = sum( dm * dIdeal ) / sum( dm^2 ),
     //        dm = mPed(f,k) - zPed(f),  dIdeal = V_k * 255 / gainStep
     //     (the ideal code difference is DAC-independent, so no
@@ -686,11 +706,16 @@ QString CalibrationDialog::solveUnified() {
     for (int ch = 0; ch < channels; ++ch) {
         QVector<bool> hasGain(gainSteps.size(), false);
         // ---- centred affine from the 0-div knots ----
+        // Slope anchored on the grounded REFERENCE zero (stage 1,
+        // closest before the voltage sweeps); b re-anchored on the
+        // final grounded zero (stage 3) under the new a.
         for (int g = 0; g < (int)gainSteps.size(); ++g) {
             extrapolated[ch][g] = false;
-            const double zPed = (zeroSlot >= 0) ? biasProbePed[ch][g][zeroSlot] : std::nan("");
+            const double zPedFin = (zeroSlot >= 0) ? biasProbePed[ch][g][zeroSlot] : std::nan("");
             const double off0 = (zeroSlot >= 0) ? biasProbeOffsetReal[ch][g][zeroSlot] : std::nan("");
-            if (std::isnan(zPed) || std::isnan(off0)) continue;
+            const double zPedRef = (zeroSlot >= 0) ? biasRefPed[ch][g][zeroSlot] : std::nan("");
+            const double zAnchor = std::isnan(zPedRef) ? zPedFin : zPedRef;
+            if (std::isnan(zPedFin) || std::isnan(off0) || std::isnan(zAnchor)) continue;
             const double zIdeal0 = off0 * 255.0;
             double a = table[ch][g].first;
             // Anchored LS slope over all voltages at the 0-div knot.
@@ -700,7 +725,7 @@ QString CalibrationDialog::solveUnified() {
                 if (std::isnan(tgt)) continue;
                 const double mPed = biasVoltPed[ch][g][zeroSlot][k];
                 if (std::isnan(mPed)) continue;
-                const double dm = mPed - zPed;
+                const double dm = mPed - zAnchor;
                 const double dIdeal = tgt / gainSteps[g] * 255.0;
                 if (std::abs(dm) < 1.0) continue;
                 sxy += dm * dIdeal;
@@ -710,7 +735,7 @@ QString CalibrationDialog::solveUnified() {
                 const double aFit = sxy / sxx;
                 if (aFit > 0.5 && aFit < 2.0) { a = aFit; hasGain[g] = true; }
             }
-            table[ch][g] = qMakePair(a, zIdeal0 - a * zPed);
+            table[ch][g] = qMakePair(a, zIdeal0 - a * zPedFin);
         }
         int nextMeasured = -1;
         for (int g = (int)gainSteps.size() - 1; g >= 0; --g) {
@@ -740,13 +765,18 @@ QString CalibrationDialog::solveUnified() {
                     const double zIdeal = off * 255.0;
                     double aK = a0, bK = b0;
                     if (s != zeroSlot) {
+                        // Slope anchored on this knot's grounded
+                        // REFERENCE centre (stage 1); B(f) below anchors
+                        // on its final grounded centre (stage 3).
+                        const double zRef = biasRefPed[ch][g][s];
+                        const double zAnchorKnot = std::isnan(zRef) ? zPed : zRef;
                         double sxy = 0.0, sxx = 0.0;
                         for (int k = 0; k < nV; ++k) {
                             const double tgt = (k < (int)biasVoltTargets.size()) ? biasVoltTargets[k] : std::nan("");
                             if (std::isnan(tgt)) continue;
                             const double mPed = biasVoltPed[ch][g][s][k];
                             if (std::isnan(mPed)) continue;
-                            const double dm = mPed - zPed;
+                            const double dm = mPed - zAnchorKnot;
                             if (std::abs(dm) < 1.0) continue;
                             sxy += dm * (tgt / gainSteps[g] * 255.0);
                             sxx += dm * dm;
@@ -851,7 +881,7 @@ void CalibrationDialog::beginSection(Phase section) {
             extrapolated[ch][g] = false;
         }
     if (phase == Phase::Unified) {
-        unifiedStage = UnifiedStage::Voltages;
+        unifiedStage = UnifiedStage::GroundedRef;
         std::fill(biasVoltTargets.begin(), biasVoltTargets.end(), std::nan(""));
         for (auto &byGain : biasVoltPed)
             for (auto &row : byGain)
@@ -861,6 +891,10 @@ void CalibrationDialog::beginSection(Phase section) {
         for (auto &byGain : biasProbePed)
             for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
         for (auto &byGain : biasProbeOffsetReal)
+            for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
+        for (auto &byGain : biasRefPed)
+            for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
+        for (auto &byGain : biasRefOffsetReal)
             for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
     }
     if (phase == Phase::PointGain) {
@@ -956,11 +990,16 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
                 if (kBiasProbeDivs[s] == point.biasDivs) slot = s;
             if (slot >= 0) {
                 if (point.zero) {
-                    biasProbePed[ch][g][slot] = ped;
-                    biasProbeOffsetReal[ch][g][slot] = offsets[ch];
-                    if (point.biasDivs == 0) {
-                        zeroPed[ch][g] = ped;
-                        pointOffsetReal[ch][g] = offsets[ch];
+                    if (unifiedStage == UnifiedStage::GroundedRef) {
+                        biasRefPed[ch][g][slot] = ped;
+                        biasRefOffsetReal[ch][g][slot] = offsets[ch];
+                    } else {
+                        biasProbePed[ch][g][slot] = ped;
+                        biasProbeOffsetReal[ch][g][slot] = offsets[ch];
+                        if (point.biasDivs == 0) {
+                            zeroPed[ch][g] = ped;
+                            pointOffsetReal[ch][g] = offsets[ch];
+                        }
                     }
                 } else if (point.voltSlot >= 0) {
                     biasVoltPed[ch][g][slot][point.voltSlot] = ped;

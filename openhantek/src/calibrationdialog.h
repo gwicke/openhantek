@@ -77,11 +77,14 @@ class CalibrationDialog : public QDialog {
 
     enum class State { Idle, AwaitingOk, Measuring };
     enum class Phase { Reset, PointGain, Unified };
-    /// Sub-stages of the unified section: covering-voltage sweeps at
-    /// every bias knot (the 0-div knot of the first such sweep doubles
-    /// as the centred gain point), then grounded sweeps at every bias
-    /// knot (the 0-div knot doubles as the centred zero re-anchor).
-    enum class UnifiedStage { Voltages, Grounded };
+    /// Sub-stages of the unified section, in convergence order:
+    /// grounded reference sweep at every bias knot (slope anchor,
+    /// closest in time to the voltage points), covering-voltage
+    /// sweeps at every bias knot (0-div knot = centred gain point),
+    /// then a final grounded sweep (0-div knot = centred zero
+    /// re-anchor; per-knot B(f) anchor). Mirrors the old gain
+    /// section's ZeroRef -> Voltages -> ZeroAgain ordering.
+    enum class UnifiedStage { GroundedRef, Voltages, Grounded };
 
     void buildQueue();
     void beginSection(Phase section);
@@ -163,8 +166,13 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<QVector<QVector<double>>>> biasVoltPed;
     QVector<QVector<QVector<double>>> biasVoltOffsetReal;
     QVector<double> biasVoltTargets;  ///< entered volts per voltSlot (NaN = skipped/unmeasured)
-    UnifiedStage unifiedStage = UnifiedStage::Voltages;
+    UnifiedStage unifiedStage = UnifiedStage::GroundedRef;
     QVector<QVector<QVector<double>>> biasProbeOffsetReal;
+    /// Grounded reference sweep (stage 1), kept separate from the
+    /// final grounded sweep in biasProbePed: slopes are anchored on
+    /// these centres; B(f)/b anchor on the final sweep.
+    QVector<QVector<QVector<double>>> biasRefPed;
+    QVector<QVector<QVector<double>>> biasRefOffsetReal;
     /// Bias knots: stored table [ch][gainId] and working draft.
     QVector<QVector<QVector<DsoSettings::BiasKnot>>> biasTable;
     QVector<QVector<QVector<DsoSettings::BiasKnot>>> biasDraft;
