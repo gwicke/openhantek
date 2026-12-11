@@ -12,7 +12,7 @@
 #include "hantekdso/controlspecification.h"
 #include "post/postprocessingsettings.h"
 
-class SiSpinBox;
+
 
 /// \brief Dock window for the voltage channel settings.
 /// It contains the settings for gain and coupling for both channels and
@@ -62,13 +62,13 @@ class VoltageDock : public QDockWidget {
         QComboBox * gainComboBox;   ///< Select the vertical gain for the channels
         QComboBox * miscComboBox;   ///< Select coupling for real and mode for math channels
         QCheckBox * invertCheckBox; ///< Select if the channels should be displayed inverted
-        SiSpinBox * dcBiasSpinBox;  ///< DC bias in volts at the current range (real channels only)
+        QComboBox * dcBiasComboBox; ///< DC bias in whole divs (volts at current range), -4..+4 (real channels only)
         QLabel * dcBiasLabel;       ///< "DC bias" label (real channels only)
     };
 
-    /// \brief Re-scale a channel's DC-bias spinbox for its current gain
-    /// (range ±4 div in volts; stored divs are preserved across gains).
-    void refreshDcBiasSpinBox(ChannelID channel);
+    /// \brief Rebuild a channel's DC-bias dropdown labels for its current
+    /// gain (whole divs -4..+4 in volts; stored divs are preserved).
+    void refreshDcBiasComboBox(ChannelID channel);
 
     std::vector<ChannelBlock> channelBlocks;
 
