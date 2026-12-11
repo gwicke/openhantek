@@ -168,11 +168,10 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
     QVector<int> currentGainIds;                     ///< per-channel range snapshot for the point-gain section
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
-    /// Bias-probe only: grounded ped centre [ch][biasSlot], and the
-    /// offsetReal snapshot that produced it. Slots index kBiasProbeDivs.
-    QVector<QVector<double>> biasProbePed;
-    QVector<QVector<double>> biasProbeOffsetReal;
-    QVector<int> biasProbeGainIds;                 ///< per-channel current range at section start
+    /// Bias-probe only: grounded ped centre [ch][gainId][biasSlot], and
+    /// the offsetReal snapshot that produced it. Slots index kBiasProbeDivs.
+    QVector<QVector<QVector<double>>> biasProbePed;
+    QVector<QVector<QVector<double>>> biasProbeOffsetReal;
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;
