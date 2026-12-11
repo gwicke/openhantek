@@ -575,7 +575,20 @@ void CalibrationDialog::finishPhase() {
         presentGroup();
         return;
     }
-    if (phase == Phase::PointGain) solvePointGain();
+    if (phase == Phase::PointGain) {
+        solvePointGain();
+        QString info;
+        for (int ch = 0; ch < channels; ++ch) {
+            const int gc = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : -1;
+            if (gc < 0) continue;
+            info += tr("CH%1 %2: target %3 V, a=%4 b=%5; ")
+                        .arg(ch + 1).arg(rangeLabel(gc))
+                        .arg(gainPtTarget[ch][gc], 0, 'f', 4)
+                        .arg(table[ch][gc].first, 0, 'f', 4).arg(table[ch][gc].second, 0, 'f', 3);
+        }
+        statusLabel->setText(tr("Gain point measured (entered voltage used for both channels: %1). "
+                                "Preview is live — nothing stored yet.").arg(info.trimmed()));
+    }
     else solveFromPoints();
     installTable();
     restorePreviousMode();
@@ -759,6 +772,21 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
         if (point.zero) {
             zeroPed[ch][g] = ped;
             if (gainStage == GainStage::ZeroRef) zeroRefPed[ch][g] = ped;
+        }
+        else if (phase == Phase::PointGain) {
+            // Both channels are measured in every batch, each at its
+            // own current range: store per channel under that range,
+            // with the one shared entered voltage as the target for
+            // BOTH channels. (Previously keyed by point.gainId, which
+            // put the other channel's batch in the wrong slot when the
+            // two current ranges differ.)
+            const int gc = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : g;
+            const double tgt = enteredVoltage.value(point.targetV, point.targetV);
+            gainPtPed[ch][gc] = ped;
+            gainPtTarget[ch][gc] = tgt;
+            pointOffsetReal[ch][gc] = offsets[ch];
+            qDebug("calib pointgain store ch %d slot g %d ped %.3f tgt %.4f (nominal %.4f entered %.4f)",
+                   ch, gc, ped, tgt, point.targetV, tgt);
         }
         else { gainPtPed[ch][g] = ped; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
