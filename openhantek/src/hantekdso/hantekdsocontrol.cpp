@@ -269,13 +269,34 @@ int HantekDsoControl::calibrationCandidate(double centreCh1, double centreCh2) c
 }
 
 void HantekDsoControl::calibrationCollectFrame(const std::vector<unsigned char> &rawData) {
-    // Discard the first frames after a (re)configuration: pending gain/offset
-    // commands flush at run() head, but captures already in flight still
-    // carry the previous analog configuration. Pooling them biases the
-    // trimmed mean, worst where consecutive configs differ most.
-    if (calibrationSettleFramesLeft > 0) {
-        --calibrationSettleFramesLeft;
-        return;
+    // Stability-gated settle. A fixed discard count is not enough
+    // after a gain/offset/mode switch: captures already in flight
+    // still carry the previous analog configuration for several
+    // cycles. Discard at least calibrationSettleFramesLeft frames,
+    // then keep discarding while consecutive frame centres (either
+    // channel) jump by more than 0.25 codes, bounded so a genuinely
+    // noisy input cannot stall calibration forever.
+    {
+        const unsigned chs = specification->channels;
+        double worstJump = 0.0;
+        bool haveRef = !std::isnan(calibrationLastSettleCentre[0]);
+        for (unsigned ch = 0; ch < chs && ch < 2; ++ch) {
+            if (rawData.size() < chs) break;
+            // Per-channel frame vector, same deinterleave as pooling below.
+            std::vector<uint8_t> fr;
+            fr.reserve(rawData.size() / chs + 1);
+            for (size_t i = chs - 1 - ch; i < rawData.size(); i += chs) fr.push_back(rawData[i]);
+            const double fc = centreOf(fr);
+            if (haveRef && !std::isnan(calibrationLastSettleCentre[ch]))
+                worstJump = std::max(worstJump, std::abs(fc - calibrationLastSettleCentre[ch]));
+            calibrationLastSettleCentre[ch] = fc;
+        }
+        const bool unstable = haveRef && worstJump > 0.25;
+        if (calibrationSettleFramesLeft > 0 || (unstable && calibrationSettleDiscarded < 12)) {
+            if (calibrationSettleFramesLeft > 0) --calibrationSettleFramesLeft;
+            ++calibrationSettleDiscarded;
+            return;
+        }
     }
     if (calibrationFramesDone == 0) {
         for (unsigned ch = 0; ch < specification->channels && ch < 2; ++ch)
@@ -343,6 +364,8 @@ void HantekDsoControl::startCalibration(int frames) {
     calibrationFramesDone = 0;
     calibrationFramesWanted = frames;
     calibrationSettleFramesLeft = 2;
+    calibrationSettleDiscarded = 0;
+    calibrationLastSettleCentre[0] = calibrationLastSettleCentre[1] = std::nan("");
     calibrationActive = true;
 
     enableSampling(true);
@@ -371,6 +394,8 @@ void HantekDsoControl::measureCalibrationPoint(int frames) {
     calibrationFramesDone = 0;
     calibrationFramesWanted = frames;
     calibrationSettleFramesLeft = 2;
+    calibrationSettleDiscarded = 0;
+    calibrationLastSettleCentre[0] = calibrationLastSettleCentre[1] = std::nan("");
     calibrationActive = true;
     enableSampling(true);
 }

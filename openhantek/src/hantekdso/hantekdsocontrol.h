@@ -133,7 +133,9 @@ class HantekDsoControl : public QObject {
     bool calibrationActive = false;
     int calibrationFramesWanted = 0;
     int calibrationFramesDone = 0;
-    int calibrationSettleFramesLeft = 0; ///< Frames to discard after (re)configuration
+    int calibrationSettleFramesLeft = 0; ///< Minimum frames to discard after (re)configuration
+    int calibrationSettleDiscarded = 0;  ///< Frames discarded while unstable (bounded)
+    double calibrationLastSettleCentre[2] = {0.0, 0.0}; ///< Last frame centre per channel (stability gate; NaN = none yet)
     double calibrationOffsetReal[2] = {0, 0}; ///< offsetReal snapshot, control thread, at measure time
     std::vector<uint8_t> calibrationRawCodes[2]; ///< Pooled raw codes per channel
     std::vector<double> calibrationFrameCentres[2]; ///< Per-frame centres (robust combine, stderr)

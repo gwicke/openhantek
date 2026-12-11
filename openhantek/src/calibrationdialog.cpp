@@ -269,19 +269,18 @@ void CalibrationDialog::buildQueue() {
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
     if (phase == Phase::PointGain) {
         // One shared voltage for both channels: near the full scale of
-        // the widest current range. Each channel is then measured at
-        // its own current range with that same dialled-in voltage.
+        // the widest current range. One point per channel, each
+        // configured at that channel's own current range
+        // (configureForPoint honours currentGainIds for this phase).
         double v = 0.0;
-        QVector<int> gs = currentGainIds;
-        std::sort(gs.begin(), gs.end());
-        gs.erase(std::unique(gs.begin(), gs.end()), gs.end());
-        for (int g : gs) {
-            if (g < 0 || g >= nG || g >= (int)uiSteps.size()) continue;
-            v = std::max(v, kFullScaleFraction * 4.0 * uiSteps[g]);
+        for (int g : currentGainIds)
+            if (g >= 0 && g < nG && g < (int)uiSteps.size())
+                v = std::max(v, kFullScaleFraction * 4.0 * uiSteps[g]);
+        for (int ch = 0; ch < channels; ++ch) {
+            const int g = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : -1;
+            if (g < 0 || g >= nG) continue;
             queue.append({g, v, false});
         }
-        // Re-stamp every point with the shared (widest) voltage.
-        for (Point &q : queue) q.targetV = v;
         stepIndex = 0;
         return;
     }
@@ -301,8 +300,15 @@ void CalibrationDialog::configureForPoint(const Point &point) {
         dsoControl,
         [this, point]() {
             for (int ch = 0; ch < channels; ++ch) {
+                // Point-gain: each channel at its own current range.
+                // (Forcing both channels to point.gainId would measure
+                // a channel at the other channel's range and solve it
+                // under its own - the ranges would silently cross.)
+                const int g = (phase == Phase::PointGain && ch < (int)currentGainIds.size())
+                                  ? currentGainIds[ch]
+                                  : point.gainId;
                 dsoControl->setChannelUsed(ch, true);
-                dsoControl->setGain(ch, gainSteps[point.gainId]);
+                dsoControl->setGain(ch, gainSteps[g]);
                 dsoControl->setOffset(ch, 0.5);
                 dsoControl->setCoupling(ch, Dso::Coupling::DC);
             }
@@ -625,9 +631,12 @@ void CalibrationDialog::solvePointGain() {
         if (aOld == 0.0) continue;
         const double renderedNow = aOld * mPed + bOld; // where the centre reads today
         const double denom = renderedNow - zIdeal;
+        qDebug("calib pointgain ch %d g %d mPed %.3f tgt %.4f aOld %.4f bOld %.3f rendered %.3f ideal %.3f->%.3f",
+               ch, g, mPed, tgt, aOld, bOld, renderedNow, zIdeal, mIdeal);
         if (std::abs(denom) < 1.0) continue;
         const double aNew = aOld * (mIdeal - zIdeal) / denom;
         if (aNew < 0.5 || aNew > 2.0) continue;
+        qDebug("calib pointgain ch %d g %d aNew %.4f (was %.4f)", ch, g, aNew, aOld);
         const double zeroAnchor = (zIdeal - bOld) / aOld;
         table[ch][g] = qMakePair(aNew, zIdeal - aNew * zeroAnchor);
     }
