@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <QDebug>
 
@@ -546,7 +547,7 @@ void CalibrationDialog::restorePreviousMode() {
             for (unsigned ch = 0; ch < spec->channels; ++ch) {
                 dsoControl->setCoupling(ch, scope.coupling(ch, spec));
                 dsoControl->setGain(ch, scope.gain(ch) * DIVS_VOLTAGE);
-                dsoControl->setOffset(ch, 0.5);
+                dsoControl->setOffset(ch, 0.5 + std::clamp(scope.voltage[ch].dcBiasDivs, -4.0, 4.0) / DIVS_VOLTAGE);
                 dsoControl->setTriggerLevel(ch, scope.voltage[ch].trigger);
                 dsoControl->setChannelUsed(ch, scope.voltage[ch].used);
             }

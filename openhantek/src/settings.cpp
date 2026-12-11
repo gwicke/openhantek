@@ -122,6 +122,7 @@ void DsoSettings::load() {
                 store->value("couplingOrMathIndex").toUInt();
         if (store->contains("inverted")) scope.voltage[channel].inverted = store->value("inverted").toBool();
         if (store->contains("offset")) scope.voltage[channel].offset = store->value("offset").toDouble();
+        if (store->contains("dcBiasDivs")) scope.voltage[channel].dcBiasDivs = store->value("dcBiasDivs").toDouble();
         if (store->contains("trigger")) scope.voltage[channel].trigger = store->value("trigger").toDouble();
         if (store->contains("used")) scope.voltage[channel].used = store->value("used").toBool();
         store->beginGroup("cursor");
@@ -250,6 +251,7 @@ void DsoSettings::save() {
         store->setValue("couplingOrMathIndex", scope.voltage[channel].couplingOrMathIndex);
         store->setValue("inverted", scope.voltage[channel].inverted);
         store->setValue("offset", scope.voltage[channel].offset);
+        store->setValue("dcBiasDivs", scope.voltage[channel].dcBiasDivs);
         store->setValue("trigger", scope.voltage[channel].trigger);
         store->setValue("used", scope.voltage[channel].used);
         store->beginGroup("cursor");

@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QSignalBlocker>
 
+#include <algorithm>
 #include <cmath>
 
 #include "VoltageDock.h"
@@ -51,6 +52,8 @@ VoltageDock::VoltageDock(DsoSettingsScope *scope, const Dso::ControlSpecificatio
         b.miscComboBox=(new QComboBox());
         b.gainComboBox=(new QComboBox());
         b.invertCheckBox=(new QCheckBox(tr("Invert")));
+        b.dcBiasSpinBox = new SiSpinBox(UNIT_VOLTS);
+        b.dcBiasLabel = new QLabel(tr("DC bias"));
         b.usedCheckBox=(new QCheckBox(scope->voltage[channel].name));
 
         channelBlocks.push_back(std::move(b));
@@ -62,10 +65,14 @@ VoltageDock::VoltageDock(DsoSettingsScope *scope, const Dso::ControlSpecificatio
 
         b.gainComboBox->addItems(gainStrings);
 
-        dockLayout->addWidget(b.usedCheckBox, (int)channel * 3, 0);
-        dockLayout->addWidget(b.gainComboBox, (int)channel * 3, 1);
-        dockLayout->addWidget(b.miscComboBox, (int)channel * 3 + 1, 1);
-        dockLayout->addWidget(b.invertCheckBox, (int)channel * 3 + 2, 1);
+        dockLayout->addWidget(b.usedCheckBox, (int)channel * 4, 0);
+        dockLayout->addWidget(b.gainComboBox, (int)channel * 4, 1);
+        dockLayout->addWidget(b.miscComboBox, (int)channel * 4 + 1, 1);
+        dockLayout->addWidget(b.invertCheckBox, (int)channel * 4 + 2, 1);
+        if (channel < spec->channels) {
+            dockLayout->addWidget(b.dcBiasLabel, (int)channel * 4 + 3, 0);
+            dockLayout->addWidget(b.dcBiasSpinBox, (int)channel * 4 + 3, 1);
+        }
 
         if (channel < spec->channels)
             setCoupling(channel, scope->voltage[channel].couplingOrMathIndex);
@@ -73,11 +80,24 @@ VoltageDock::VoltageDock(DsoSettingsScope *scope, const Dso::ControlSpecificatio
             setMode(scope->voltage[channel].couplingOrMathIndex);
         setGain(channel, scope->voltage[channel].gainStepIndex);
         setUsed(channel, scope->voltage[channel].used);
+        if (channel < spec->channels)
+            setDcBias(channel, scope->voltage[channel].dcBiasDivs);
 
         connect(b.gainComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), [this,channel](int index) {
             this->scope->voltage[channel].gainStepIndex = (unsigned)index;
+            if (channel < this->spec->channels)
+                refreshDcBiasSpinBox(channel);
             emit gainChanged(channel, this->scope->gain(channel));
         });
+        connect(b.dcBiasSpinBox, static_cast<void (QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged),
+                [this, channel](double volts) {
+                    if (channel >= this->spec->channels) return;
+                    const double gain = this->scope->gain(channel); // V/div
+                    const double divs =
+                        std::clamp(volts / gain, -DIVS_VOLTAGE / 2.0, DIVS_VOLTAGE / 2.0);
+                    this->scope->voltage[channel].dcBiasDivs = divs;
+                    emit dcBiasChanged(channel, 0.5 + divs / DIVS_VOLTAGE);
+                });
         connect(b.invertCheckBox, &QAbstractButton::toggled, [this,channel](bool checked) {
             this->scope->voltage[channel].inverted = checked;
         });
@@ -123,6 +143,21 @@ void VoltageDock::setGain(ChannelID channel, unsigned gainStepIndex) {
 void VoltageDock::setMode(unsigned mathModeIndex) {
     QSignalBlocker blocker(channelBlocks[spec->channels].miscComboBox);
     channelBlocks[spec->channels].miscComboBox->setCurrentIndex((int)mathModeIndex);
+}
+
+void VoltageDock::setDcBias(ChannelID channel, double dcBiasDivs) {
+    if (channel >= spec->channels) return;
+    scope->voltage[channel].dcBiasDivs = std::clamp(dcBiasDivs, -DIVS_VOLTAGE / 2.0, DIVS_VOLTAGE / 2.0);
+    refreshDcBiasSpinBox(channel);
+}
+
+void VoltageDock::refreshDcBiasSpinBox(ChannelID channel) {
+    if (channel >= spec->channels) return;
+    const double gain = scope->gain(channel); // V/div
+    SiSpinBox *spinBox = channelBlocks[channel].dcBiasSpinBox;
+    const QSignalBlocker blocker(spinBox);
+    spinBox->setRange(-DIVS_VOLTAGE / 2.0 * gain, DIVS_VOLTAGE / 2.0 * gain);
+    spinBox->setValue(scope->voltage[channel].dcBiasDivs * gain);
 }
 
 void VoltageDock::setUsed(ChannelID channel, bool used) {

@@ -37,6 +37,11 @@ class VoltageDock : public QDockWidget {
     /// \param gain The gain in volts.
     void setGain(ChannelID channel, unsigned gainStepIndex);
 
+    /// \brief Sets the DC bias for a channel (divs from centre, -4..4).
+    /// \param channel The channel, whose bias should be set.
+    /// \param dcBiasDivs The bias in divs.
+    void setDcBias(ChannelID channel, double dcBiasDivs);
+
     /// \brief Sets the mode for the math channel.
     /// \param mathModeIndex The math-mode index.
     void setMode(unsigned mathModeIndex);
@@ -57,7 +62,13 @@ class VoltageDock : public QDockWidget {
         QComboBox * gainComboBox;   ///< Select the vertical gain for the channels
         QComboBox * miscComboBox;   ///< Select coupling for real and mode for math channels
         QCheckBox * invertCheckBox; ///< Select if the channels should be displayed inverted
+        SiSpinBox * dcBiasSpinBox;  ///< DC bias in volts at the current range (real channels only)
+        QLabel * dcBiasLabel;       ///< "DC bias" label (real channels only)
     };
+
+    /// \brief Re-scale a channel's DC-bias spinbox for its current gain
+    /// (range ±4 div in volts; stored divs are preserved across gains).
+    void refreshDcBiasSpinBox(ChannelID channel);
 
     std::vector<ChannelBlock> channelBlocks;
 
@@ -71,6 +82,7 @@ class VoltageDock : public QDockWidget {
   signals:
     void couplingChanged(ChannelID channel, Dso::Coupling coupling); ///< A coupling has been selected
     void gainChanged(ChannelID channel, double gain);                ///< A gain has been selected
+    void dcBiasChanged(ChannelID channel, double fraction);          ///< DC bias fraction 0..1 (0.5 = centred) has been selected
     void modeChanged(Dso::MathMode mode);              ///< The mode for the math channels has been changed
     void usedChanged(ChannelID channel, bool used); ///< A channel has been enabled/disabled
 };
