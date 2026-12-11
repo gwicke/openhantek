@@ -40,13 +40,16 @@ class QPushButton;
 /// button for that section stays visible above the list, and starting
 /// another section offers/discards the unsaved preview.
 ///
-/// Three independent sections, each savable on its own:
+/// Four independent sections, each savable on its own:
 ///  1. Reset to factory defaults — host table back to identity (1,0).
 ///  2. Offset calibration — grounded sweep; re-anchors b per range
 ///     under the currently stored/draft gain factors a.
 ///  3. Gain calibration — grounded reference sweep, covering-voltage
 ///     sweeps, then a second grounded sweep so the zero is recomputed
 ///     under the new gains (gain -> offset feedback) before solving.
+///  4. Point gain calibration — like (3) but only for the range(s)
+///     currently selected in the scope settings; replaces (a,b) for
+///     those entries only and leaves every other range untouched.
 /// After each section the draft is installed and the user's previous
 /// scope mode restored as a live preview before saving is offered.
 /// Points are stored as raw pedestal-blocked centres, so the affine
@@ -74,6 +77,7 @@ class CalibrationDialog : public QDialog {
     void onResetClicked();
     void onOffsetClicked();
     void onGainClicked();
+    void onPointGainClicked();
     void onRestoreClicked();
     void onStepOk();
     void onStepSkip();
@@ -87,7 +91,7 @@ class CalibrationDialog : public QDialog {
     };
 
     enum class State { Idle, AwaitingOk, Measuring };
-    enum class Phase { Reset, Offset, Gain };
+    enum class Phase { Reset, Offset, Gain, PointGain };
     /// Sub-stages of the gain section: reference zero, covering
     /// voltages, then zero again so b is anchored under the new a.
     enum class GainStage { ZeroRef, Voltages, ZeroAgain };
@@ -103,7 +107,8 @@ class CalibrationDialog : public QDialog {
     void showSectionList();
     void hideSectionList();
     void restorePreviousMode();
-    void persistTable();
+    void persistTable(bool currentOnly = false);
+    void solvePointGain();
     void solveFromPoints();
     void installTable();
     void configureForPoint(const Point &point);
@@ -126,6 +131,7 @@ class CalibrationDialog : public QDialog {
     QPushButton *resetButton;
     QPushButton *offsetButton;
     QPushButton *gainButton;
+    QPushButton *pointGainButton;
     QPushButton *stepOkButton;
     QPushButton *stepSkipButton;
     QPushButton *restoreButton;
@@ -154,6 +160,7 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<double>> gainPtPed;              ///< [ch][gainId] pedestal-blocked raw centre at targetV
     QVector<QVector<double>> gainPtTarget;           ///< [ch][gainId] target volts of gain point
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
+    QVector<int> currentGainIds;                     ///< per-channel range snapshot for the point-gain section
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 

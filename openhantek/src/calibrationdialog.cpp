@@ -68,7 +68,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
 
     auto *layout = new QVBoxLayout(this);
     auto *prompt = new QLabel(
-        tr("Per-range host-side calibration, in three independent sections. "
+        tr("Per-range host-side calibration, in four independent sections. "
            "Every step shows what to prepare first; nothing is measured until you press OK. "
            "The oscilloscope's own calibration byte is not changed by offset/gain calibration. "
            "After each section you preview the draft at your previous scope settings and "
@@ -116,9 +116,11 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     resetButton = new QPushButton(tr("1) Reset to factory defaults"), this);
     offsetButton = new QPushButton(tr("2) Offset calibration"), this);
     gainButton = new QPushButton(tr("3) Gain calibration"), this);
+    pointGainButton = new QPushButton(tr("4) Gain point (current range)"), this);
     sectionRow->addWidget(resetButton);
     sectionRow->addWidget(offsetButton);
     sectionRow->addWidget(gainButton);
+    sectionRow->addWidget(pointGainButton);
     layout->addWidget(sectionWidget);
 
     auto *buttonRow = new QHBoxLayout;
@@ -139,6 +141,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(resetButton, &QPushButton::clicked, this, &CalibrationDialog::onResetClicked);
     connect(offsetButton, &QPushButton::clicked, this, &CalibrationDialog::onOffsetClicked);
     connect(gainButton, &QPushButton::clicked, this, &CalibrationDialog::onGainClicked);
+    connect(pointGainButton, &QPushButton::clicked, this, &CalibrationDialog::onPointGainClicked);
     connect(stepOkButton, &QPushButton::clicked, this, &CalibrationDialog::onStepOk);
     connect(stepSkipButton, &QPushButton::clicked, this, &CalibrationDialog::onStepSkip);
     connect(restoreButton, &QPushButton::clicked, this, &CalibrationDialog::onRestoreClicked);
@@ -191,6 +194,7 @@ void CalibrationDialog::setSectionButtonsEnabled(bool enabled) {
     resetButton->setEnabled(enabled);
     offsetButton->setEnabled(enabled);
     gainButton->setEnabled(enabled);
+    pointGainButton->setEnabled(enabled);
 }
 
 void CalibrationDialog::hideSectionList() {
@@ -217,7 +221,8 @@ void CalibrationDialog::showSectionList() {
     progressBar->hide();
     resultLabel->clear();
     stepLabel->setText(tr("Choose a section: reset to factory defaults, offset "
-                          "calibration, or gain calibration."));
+                          "calibration, gain calibration, or gain point for the "
+                          "currently selected range."));
     storeButton->setVisible(!previewSaved);
     storeButton->setEnabled(!previewSaved);
     resultLabel->setText(summaryText());
@@ -257,11 +262,31 @@ void CalibrationDialog::buildQueue() {
     queue.clear();
     const int nG = (int)gainSteps.size();
     if (phase == Phase::Offset || gainStage == GainStage::ZeroRef || gainStage == GainStage::ZeroAgain) {
-        for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
+        if (phase == Phase::PointGain) {
+            QVector<int> gs = currentGainIds;
+            std::sort(gs.begin(), gs.end());
+            gs.erase(std::unique(gs.begin(), gs.end()), gs.end());
+            for (int g : gs)
+                if (g >= 0 && g < nG) queue.append({g, 0.0, true});
+        } else {
+            for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
+        }
         stepIndex = 0;
         return;
     }
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
+    if (phase == Phase::PointGain) {
+        for (int g : currentGainIds) {
+            if (g < 0 || g >= nG || g >= (int)uiSteps.size()) continue;
+            const double v = kFullScaleFraction * 4.0 * uiSteps[g];
+            if (!queue.isEmpty() && queue.last().gainId == g) continue;
+            bool dup = false;
+            for (const Point &q : queue) dup = dup || (q.gainId == g && !q.zero);
+            if (!dup) queue.append({g, v, false});
+        }
+        stepIndex = 0;
+        return;
+    }
     for (double v : coveringVoltages) {
         if (skippedVoltage.contains(v)) continue;
         const double effV = enteredVoltage.value(v, v);
@@ -520,14 +545,14 @@ void CalibrationDialog::restorePreviousMode() {
 }
 
 void CalibrationDialog::finishPhase() {
-    if (phase == Phase::Gain && gainStage == GainStage::ZeroRef) {
+    if ((phase == Phase::Gain || phase == Phase::PointGain) && gainStage == GainStage::ZeroRef) {
         gainStage = GainStage::Voltages;
         buildQueue();
         statusLabel->setText(tr("Reference zero captured. Now the covering voltages."));
         presentGroup();
         return;
     }
-    if (phase == Phase::Gain && gainStage == GainStage::Voltages) {
+    if ((phase == Phase::Gain || phase == Phase::PointGain) && gainStage == GainStage::Voltages) {
         // Zero again under the same (unchanged) input state transition:
         // gain changes move the rendered zero, so b must be re-anchored
         // before solving, or the pair never converges.
@@ -538,26 +563,63 @@ void CalibrationDialog::finishPhase() {
         presentGroup();
         return;
     }
-    solveFromPoints();
+    if (phase == Phase::PointGain) solvePointGain();
+    else solveFromPoints();
     installTable();
     restorePreviousMode();
     previewSaved = false;
-    storeButton->setText(phase == Phase::Reset   ? tr("Save factory reset (identity table)")
-                         : phase == Phase::Offset ? tr("Save offset calibration")
-                                                  : tr("Save gain calibration"));
+    storeButton->setText(phase == Phase::Reset     ? tr("Save factory reset (identity table)")
+                         : phase == Phase::Offset   ? tr("Save offset calibration")
+                         : phase == Phase::PointGain ? tr("Save gain point (current range only)")
+                                                     : tr("Save gain calibration"));
     statusLabel->setText(tr("%1 measured. Preview at your previous settings is live behind "
                             "this dialog — nothing stored yet.")
-                             .arg(phase == Phase::Reset   ? tr("Factory reset")
-                                  : phase == Phase::Offset ? tr("Offset calibration")
-                                                           : tr("Gain calibration")));
+                             .arg(phase == Phase::Reset     ? tr("Factory reset")
+                                  : phase == Phase::Offset   ? tr("Offset calibration")
+                                  : phase == Phase::PointGain ? tr("Gain point calibration")
+                                                              : tr("Gain calibration")));
     showSectionList();
 }
 
-void CalibrationDialog::persistTable() {
+void CalibrationDialog::persistTable(bool currentOnly) {
     if (!settings) return;
-    for (int ch = 0; ch < channels; ++ch)
-        for (int g = 0; g < (int)gainSteps.size(); ++g)
+    for (int ch = 0; ch < channels; ++ch) {
+        if (currentOnly) {
+            const int g = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : -1;
+            if (g < 0 || g >= (int)gainSteps.size()) continue;
             settings->setGainCalibrationFor(unitKey, ch, g, table[ch][g].first, table[ch][g].second);
+        } else {
+            for (int g = 0; g < (int)gainSteps.size(); ++g)
+                settings->setGainCalibrationFor(unitKey, ch, g, table[ch][g].first, table[ch][g].second);
+        }
+    }
+}
+
+void CalibrationDialog::solvePointGain() {
+    // Like the gain section, but restricted to each channel's currently
+    // selected range: aFit against the reference zero, b anchored to
+    // the post-voltage zero under the new a. Every other (channel,
+    // gainId) entry is left exactly as stored/drafted.
+    for (int ch = 0; ch < channels; ++ch) {
+        const int g = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : -1;
+        if (g < 0 || g >= (int)gainSteps.size()) continue;
+        extrapolated[ch][g] = false;
+        const double zPed = zeroPed[ch][g], mPed = gainPtPed[ch][g], tgt = gainPtTarget[ch][g];
+        if (std::isnan(zPed)) continue;
+        const double zIdeal = idealCode(ch, g, 0.0);
+        double a = table[ch][g].first;
+        double b = zIdeal - a * zPed;
+        const double zRef = std::isnan(zeroRefPed[ch][g]) ? zPed : zeroRefPed[ch][g];
+        if (!std::isnan(mPed) && !std::isnan(tgt) && std::abs(mPed - zRef) >= 1.0) {
+            const double mIdeal = idealCode(ch, g, tgt);
+            const double aFit = (mIdeal - zIdeal) / (mPed - zRef);
+            if (aFit > 0.5 && aFit < 2.0) {
+                a = aFit;
+                b = zIdeal - aFit * zPed;
+            }
+        }
+        table[ch][g] = qMakePair(a, b);
+    }
 }
 
 void CalibrationDialog::beginSection(Phase section) {
@@ -576,6 +638,11 @@ void CalibrationDialog::beginSection(Phase section) {
             pointOffsetReal[ch][g] = std::nan("");
             extrapolated[ch][g] = false;
         }
+    if (phase == Phase::PointGain) {
+        currentGainIds.clear();
+        for (int ch = 0; ch < channels; ++ch)
+            currentGainIds.append((int)settings->scope.voltage[ch].gainStepIndex);
+    }
     storeButton->setEnabled(false);
     hideSectionList();
     if (phase == Phase::Reset) {
@@ -628,13 +695,20 @@ void CalibrationDialog::onGainClicked() {
     beginSection(Phase::Gain);
 }
 
+void CalibrationDialog::onPointGainClicked() {
+    if (state != State::Idle) return;
+    if (!previewSaved) discardUnsavedDraft();
+    beginSection(Phase::PointGain);
+}
+
 void CalibrationDialog::onSaveClicked() {
     if (state != State::Idle || previewSaved) return;
-    persistTable();
+    persistTable(phase == Phase::PointGain);
     previewSaved = true;
-    const QString name = phase == Phase::Reset   ? tr("Factory reset")
-                         : phase == Phase::Offset ? tr("Offset calibration")
-                                                  : tr("Gain calibration");
+    const QString name = phase == Phase::Reset     ? tr("Factory reset")
+                         : phase == Phase::Offset   ? tr("Offset calibration")
+                         : phase == Phase::PointGain ? tr("Gain point calibration")
+                                                     : tr("Gain calibration");
     statusLabel->setText(tr("%1 saved for this unit.").arg(name));
     stepLabel->setText(tr("Saved. Run another section or close the dialog."));
     showSectionList();
