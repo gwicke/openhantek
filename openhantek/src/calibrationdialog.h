@@ -81,6 +81,7 @@ class CalibrationDialog : public QDialog {
     void onOffsetClicked();
     void onGainClicked();
     void onPointGainClicked();
+    void onBiasProbeClicked();
     void onRestoreClicked();
     void onStepOk();
     void onStepSkip();
@@ -91,10 +92,11 @@ class CalibrationDialog : public QDialog {
         int gainId = 0;
         double targetV = 0.0; ///< nominal volts; 0 = grounded zero point
         bool zero = true;
+        int biasDivs = 0; ///< Bias-probe only: DC bias in divs for this point
     };
 
     enum class State { Idle, AwaitingOk, Measuring };
-    enum class Phase { Reset, Offset, Gain, PointGain };
+    enum class Phase { Reset, Offset, Gain, PointGain, BiasProbe };
     /// Sub-stages of the gain section: reference zero, covering
     /// voltages, then zero again so b is anchored under the new a.
     enum class GainStage { ZeroRef, Voltages, ZeroAgain };
@@ -135,6 +137,7 @@ class CalibrationDialog : public QDialog {
     QPushButton *offsetButton;
     QPushButton *gainButton;
     QPushButton *pointGainButton;
+    QPushButton *biasProbeButton;
     QPushButton *stepOkButton;
     QPushButton *stepSkipButton;
     QPushButton *restoreButton;
@@ -165,6 +168,11 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
     QVector<int> currentGainIds;                     ///< per-channel range snapshot for the point-gain section
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
+    /// Bias-probe only: grounded ped centre [ch][biasSlot], and the
+    /// offsetReal snapshot that produced it. Slots index kBiasProbeDivs.
+    QVector<QVector<double>> biasProbePed;
+    QVector<QVector<double>> biasProbeOffsetReal;
+    QVector<int> biasProbeGainIds;                 ///< per-channel current range at section start
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;

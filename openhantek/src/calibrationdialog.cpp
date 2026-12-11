@@ -36,6 +36,10 @@ constexpr double kMaxDeflectionDiv = 3.5;
 /// Covering voltages sit just below the full scale of the first range
 /// they calibrate: this fraction of that range's 4-div half-screen span.
 constexpr double kFullScaleFraction = 0.85;
+/// Bias-probe sweep: DC bias in divs from centre. +-3 div is the
+/// reliable travel (full +-4 div near the DAC ends measured
+/// unreliably on the 2150); +-4 is deliberately excluded.
+constexpr int kBiasProbeDivs[] = {-3, -2, -1, 0, 1, 2, 3};
 } // namespace
 
 CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *settings, const QString &unitKey,
@@ -61,6 +65,9 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     gainPtPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     gainPtTarget = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     pointOffsetReal = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
+    biasProbePed = QVector<QVector<double>>(
+        channels, QVector<double>((int)(sizeof(kBiasProbeDivs) / sizeof(kBiasProbeDivs[0])), std::nan("")));
+    biasProbeOffsetReal = biasProbePed;
     table = QVector<QVector<QPair<double, double>>>(channels, QVector<QPair<double, double>>(nG, qMakePair(1.0, 0.0)));
     extrapolated = QVector<QVector<bool>>(channels, QVector<bool>(nG, false));
     for (int ch = 0; ch < channels; ++ch)
@@ -69,7 +76,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
 
     auto *layout = new QVBoxLayout(this);
     auto *prompt = new QLabel(
-        tr("Per-range host-side calibration, in four independent sections. "
+        tr("Per-range host-side calibration, in five independent sections. "
            "Every step shows what to prepare first; nothing is measured until you press OK. "
            "The oscilloscope's own calibration byte is not changed by offset/gain calibration. "
            "After each section you preview the draft at your previous scope settings and "
@@ -118,10 +125,12 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     offsetButton = new QPushButton(tr("2) Offset calibration"), this);
     gainButton = new QPushButton(tr("3) Gain calibration"), this);
     pointGainButton = new QPushButton(tr("4) Gain point (current range)"), this);
+    biasProbeButton = new QPushButton(tr("5) Bias probe (logging only)"), this);
     sectionRow->addWidget(resetButton);
     sectionRow->addWidget(offsetButton);
     sectionRow->addWidget(gainButton);
     sectionRow->addWidget(pointGainButton);
+    sectionRow->addWidget(biasProbeButton);
     layout->addWidget(sectionWidget);
 
     auto *buttonRow = new QHBoxLayout;
@@ -143,6 +152,7 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     connect(offsetButton, &QPushButton::clicked, this, &CalibrationDialog::onOffsetClicked);
     connect(gainButton, &QPushButton::clicked, this, &CalibrationDialog::onGainClicked);
     connect(pointGainButton, &QPushButton::clicked, this, &CalibrationDialog::onPointGainClicked);
+    connect(biasProbeButton, &QPushButton::clicked, this, &CalibrationDialog::onBiasProbeClicked);
     connect(stepOkButton, &QPushButton::clicked, this, &CalibrationDialog::onStepOk);
     connect(stepSkipButton, &QPushButton::clicked, this, &CalibrationDialog::onStepSkip);
     connect(restoreButton, &QPushButton::clicked, this, &CalibrationDialog::onRestoreClicked);
@@ -196,6 +206,7 @@ void CalibrationDialog::setSectionButtonsEnabled(bool enabled) {
     offsetButton->setEnabled(enabled);
     gainButton->setEnabled(enabled);
     pointGainButton->setEnabled(enabled);
+    biasProbeButton->setEnabled(enabled);
 }
 
 void CalibrationDialog::hideSectionList() {
@@ -222,8 +233,8 @@ void CalibrationDialog::showSectionList() {
     progressBar->hide();
     resultLabel->clear();
     stepLabel->setText(tr("Choose a section: reset to factory defaults, offset "
-                          "calibration, gain calibration, or gain point for the "
-                          "currently selected range."));
+                          "calibration, gain calibration, gain point for the "
+                          "currently selected range, or the logging-only bias probe."));
     storeButton->setVisible(!previewSaved);
     storeButton->setEnabled(!previewSaved);
     resultLabel->setText(summaryText());
@@ -268,6 +279,14 @@ void CalibrationDialog::buildQueue() {
         return;
     }
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
+    if (phase == Phase::BiasProbe) {
+        // One point per bias step; each batch measures both channels
+        // at their snapshotted current ranges (configureForPoint).
+        const int g0 = biasProbeGainIds.isEmpty() ? 0 : biasProbeGainIds[0];
+        for (int divs : kBiasProbeDivs) queue.append({g0, 0.0, true, divs});
+        stepIndex = 0;
+        return;
+    }
     if (phase == Phase::PointGain) {
         // One shared voltage for both channels: near the full scale of
         // the widest current range. One point per channel, each
@@ -307,10 +326,14 @@ void CalibrationDialog::configureForPoint(const Point &point) {
                 // under its own - the ranges would silently cross.)
                 const int g = (phase == Phase::PointGain && ch < (int)currentGainIds.size())
                                   ? currentGainIds[ch]
-                                  : point.gainId;
+                                  : (phase == Phase::BiasProbe && ch < (int)biasProbeGainIds.size())
+                                        ? biasProbeGainIds[ch]
+                                        : point.gainId;
                 dsoControl->setChannelUsed(ch, true);
                 dsoControl->setGain(ch, gainSteps[g]);
-                dsoControl->setOffset(ch, 0.5);
+                dsoControl->setOffset(ch, phase == Phase::BiasProbe
+                                              ? 0.5 + point.biasDivs / DIVS_VOLTAGE
+                                              : 0.5);
                 dsoControl->setCoupling(ch, Dso::Coupling::DC);
             }
         },
@@ -417,6 +440,7 @@ void CalibrationDialog::presentGroup() {
     for (size_t i = stepIndex; i < queue.size(); ++i) {
         const Point &q = queue[i];
         if (q.zero != point.zero) break;
+        if (q.biasDivs != point.biasDivs) break;
         if (!q.zero && q.targetV != point.targetV) break;
         QString label = rangeLabel(q.gainId);
         if (!q.zero) {
@@ -430,7 +454,18 @@ void CalibrationDialog::presentGroup() {
     }
     const QString ranges = rangeNames.join(QStringLiteral(", "));
 
-    if (point.zero) {
+    if (phase == Phase::BiasProbe) {
+        const double uiStep0 = biasProbeGainIds.isEmpty() ? 1.0 : settings->scope.gainSteps[biasProbeGainIds[0]];
+        stepLabel->setText(
+            tr("Bias probe (logging only, nothing is stored):\n"
+               "Prepare: disconnect both inputs (or fit GND leads), coupling DC. "
+               "The scope will set DC bias to %1 div (%2 at the current range) and measure "
+               "the grounded centre on each channel at its current range: %3.\n"
+               "Then press OK. Bias steps are device-side changes only; each step prompts again.")
+                .arg(point.biasDivs)
+                .arg(formatVolts(point.biasDivs * uiStep0))
+                .arg(ranges));
+    } else if (point.zero) {
         stepLabel->setText(
             tr("Grounded zero:\n"
                "Prepare: disconnect both inputs (or fit GND leads), coupling DC.\n"
@@ -489,7 +524,9 @@ void CalibrationDialog::measureNextInGroup() {
     stepOkButton->setEnabled(false);
     stepSkipButton->setEnabled(false);
     voltageEdit->hide();
-    statusLabel->setText(tr("Measuring %1…").arg(rangeLabel(point.gainId)));
+    statusLabel->setText(phase == Phase::BiasProbe
+                             ? tr("Measuring bias %+1 div…").arg(point.biasDivs)
+                             : tr("Measuring %1…").arg(rangeLabel(point.gainId)));
     QMetaObject::invokeMethod(dsoControl, "measureCalibrationPoint", Qt::QueuedConnection, Q_ARG(int, kFrames));
 }
 
@@ -558,6 +595,49 @@ void CalibrationDialog::restorePreviousMode() {
 }
 
 void CalibrationDialog::finishPhase() {
+    if (phase == Phase::BiasProbe) {
+        // Logging-only: report residual-vs-DAC-fraction per channel and
+        // a least-squares linear fit r ~= alpha + beta*(offsetReal-0.5)
+        // in corrected-code units. Installs/stores nothing; restores the
+        // user's mode (including their DC-bias setting) and returns to
+        // the section list with the numbers in the result label.
+        QStringList lines;
+        const int nSlots = (int)(sizeof(kBiasProbeDivs) / sizeof(kBiasProbeDivs[0]));
+        for (int ch = 0; ch < channels; ++ch) {
+            const int g = ch < (int)biasProbeGainIds.size() ? biasProbeGainIds[ch] : -1;
+            if (g < 0) continue;
+            const double a = table[ch][g].first, b = table[ch][g].second;
+            double sx = 0, sy = 0, sxx = 0, sxy = 0; int n = 0;
+            QString pts;
+            for (int s = 0; s < nSlots; ++s) {
+                const double ped = biasProbePed[ch][s], off = biasProbeOffsetReal[ch][s];
+                if (std::isnan(ped) || std::isnan(off)) continue;
+                const double r = a * ped + b - off * 255.0;
+                qDebug("calib biasprobe ch %d g %d biasDiv %+d offsetReal %.6f ped %.3f a %.4f b %.3f resid %.3f",
+                       ch, g, kBiasProbeDivs[s], off, ped, a, b, r);
+                pts += tr(" %+1ddiv:%2").arg(kBiasProbeDivs[s]).arg(r, 0, 'f', 2);
+                const double x = off - 0.5;
+                sx += x; sy += r; sxx += x * x; sxy += x * r; ++n;
+            }
+            double alpha = 0, beta = 0;
+            if (n >= 2) {
+                const double den = n * sxx - sx * sx;
+                if (den != 0.0) { beta = (n * sxy - sx * sy) / den; alpha = (sy - beta * sx) / n; }
+            }
+            qDebug("calib biasprobe fit ch %d g %d n %d alpha %.3f beta %.3f (codes per offsetReal unit)",
+                   ch, g, n, alpha, beta);
+            lines.append(tr("CH%1 %2: residuals (codes)%3 — fit r = %4 + %5·(offsetReal−0.5)")
+                             .arg(ch + 1).arg(rangeLabel(g)).arg(pts)
+                             .arg(alpha, 0, 'f', 3).arg(beta, 0, 'f', 2));
+        }
+        restorePreviousMode();
+        showSectionList();
+        resultLabel->setText(lines.join("\n") +
+                             tr("\nLogging only: nothing stored or installed. "
+                                "See stderr for per-point lines."));
+        statusLabel->setText(tr("Bias probe finished."));
+        return;
+    }
     if (phase == Phase::Gain && gainStage == GainStage::ZeroRef) {
         gainStage = GainStage::Voltages;
         buildQueue();
@@ -672,6 +752,14 @@ void CalibrationDialog::beginSection(Phase section) {
             pointOffsetReal[ch][g] = std::nan("");
             extrapolated[ch][g] = false;
         }
+    if (phase == Phase::BiasProbe) {
+        gainStage = GainStage::Voltages;
+        biasProbeGainIds.clear();
+        for (int ch = 0; ch < channels; ++ch)
+            biasProbeGainIds.append((int)settings->scope.voltage[ch].gainStepIndex);
+        for (auto &row : biasProbePed) std::fill(row.begin(), row.end(), std::nan(""));
+        for (auto &row : biasProbeOffsetReal) std::fill(row.begin(), row.end(), std::nan(""));
+    }
     if (phase == Phase::PointGain) {
         // No offset flow in this section: straight to the single
         // shared-voltage measurement at the current ranges.
@@ -738,6 +826,12 @@ void CalibrationDialog::onPointGainClicked() {
     beginSection(Phase::PointGain);
 }
 
+void CalibrationDialog::onBiasProbeClicked() {
+    if (state != State::Idle) return;
+    if (!previewSaved) discardUnsavedDraft();
+    beginSection(Phase::BiasProbe);
+}
+
 void CalibrationDialog::onSaveClicked() {
     if (state != State::Idle || previewSaved) return;
     persistTable(phase == Phase::PointGain);
@@ -770,7 +864,16 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
     for (int ch = 0; ch < channels; ++ch) pointOffsetReal[ch][g] = offsets[ch];
     for (int ch = 0; ch < channels; ++ch) {
         const double ped = pedBlock(centres[ch]);
-        if (point.zero) {
+        if (phase == Phase::BiasProbe) {
+            int slot = -1;
+            for (int s = 0; s < (int)(sizeof(kBiasProbeDivs) / sizeof(kBiasProbeDivs[0])); ++s)
+                if (kBiasProbeDivs[s] == point.biasDivs) slot = s;
+            if (slot >= 0) {
+                biasProbePed[ch][slot] = ped;
+                biasProbeOffsetReal[ch][slot] = offsets[ch];
+            }
+        }
+        else if (point.zero) {
             zeroPed[ch][g] = ped;
             if (gainStage == GainStage::ZeroRef) zeroRefPed[ch][g] = ped;
         }
@@ -796,6 +899,7 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
     if (stepIndex < (size_t)queue.size()) {
         const Point &next = queue[stepIndex];
         const bool sameGroup = (point.zero == next.zero) &&
+                               (point.biasDivs == next.biasDivs) &&
                                (next.zero || point.targetV == next.targetV) &&
                                (next.zero || enteredVoltage.contains(next.targetV));
         if (sameGroup) { measureNextInGroup(); return; }
