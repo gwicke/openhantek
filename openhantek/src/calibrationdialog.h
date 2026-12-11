@@ -166,13 +166,13 @@ class CalibrationDialog : public QDialog {
     /// the offsetReal snapshot that produced it. Slots index kBiasDivs.
     QVector<QVector<QVector<double>>> biasProbePed;
     /// Non-zero nominal-voltage centres, one slot per covering voltage:
-    /// [ch][gainId][biasSlot][voltSlot], plus per-(gainId,voltSlot)
-    /// offsetReal snapshots [gainId][biasSlot][voltSlot] (same for both
-    /// channels in a batch). Voltages are the covering set (see
-    /// coveringVoltages); each is entered exactly by the user and
-    /// measured only on ranges inside the deflection window.
+    /// [ch][gainId][biasSlot][voltSlot]. Voltages are the covering set
+    /// (see coveringVoltages); each is entered exactly by the user and
+    /// measured only on ranges inside the deflection window. (No
+    /// per-voltage offsetReal snapshots: the anchored slopes need only
+    /// code differences; first version wrongly sized this array
+    /// [gain][slot] and indexed it [g][slot][ch].)
     QVector<QVector<QVector<QVector<double>>>> biasVoltPed;
-    QVector<QVector<QVector<double>>> biasVoltOffsetReal;
     QVector<double> biasVoltTargets;  ///< entered volts per voltSlot (NaN = skipped/unmeasured)
     UnifiedStage unifiedStage = UnifiedStage::GroundedRef;
     QVector<QVector<QVector<double>>> biasProbeOffsetReal;

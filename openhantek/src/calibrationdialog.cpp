@@ -88,8 +88,6 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
         channels, QVector<QVector<QVector<double>>>(
                       nG, QVector<QVector<double>>(nBiasSlots,
                                                     QVector<double>(coveringVoltages.size(), std::nan("")))));
-    biasVoltOffsetReal = QVector<QVector<QVector<double>>>(
-        nG, QVector<QVector<double>>(nBiasSlots, QVector<double>(coveringVoltages.size(), std::nan(""))));
     biasVoltTargets = QVector<double>(coveringVoltages.size(), std::nan(""));
     biasTable = QVector<QVector<QVector<DsoSettings::BiasKnot>>>(
         channels, QVector<QVector<DsoSettings::BiasKnot>>(nG));
@@ -979,8 +977,6 @@ void CalibrationDialog::beginSection(Phase section) {
         for (auto &byGain : biasVoltPed)
             for (auto &row : byGain)
                 for (auto &cell : row) std::fill(cell.begin(), cell.end(), std::nan(""));
-        for (auto &byGain : biasVoltOffsetReal)
-            for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
         for (auto &byGain : biasProbePed)
             for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
         for (auto &byGain : biasProbeOffsetReal)
@@ -1096,7 +1092,6 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
                     }
                 } else if (point.voltSlot >= 0) {
                     biasVoltPed[ch][g][slot][point.voltSlot] = ped;
-                    biasVoltOffsetReal[g][slot][point.voltSlot] = offsets[ch];
                     if (point.biasDivs == 0) {
                         gainPtPed[ch][g] = ped;
                         gainPtTarget[ch][g] = enteredVoltage.value(point.targetV, point.targetV);
