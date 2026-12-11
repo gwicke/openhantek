@@ -64,12 +64,16 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     // neighbours at 1.7/0.7 divs. Wider ranges additionally measure at
     // the smaller anchors when inside the deflection window.
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
-    // Signed covering set: positives then negatives. A positive nominal
-    // voltage at positive DAC bias would rail the ADC, so each sign is
-    // measured only on the bias half where it stays in range (see
-    // buildQueue): sign-split gain-at-bias fits need both signs.
-    for (double step : uiSteps) coveringVoltages.append(kFullScaleFraction * 4.0 * step);
-    for (double step : uiSteps) coveringVoltages.append(-kFullScaleFraction * 4.0 * step);
+    // Signed covering set, interleaved by magnitude (+a0, -a0, +a1,
+    // -a1, ...): each polarity is confirmed before the next, and the
+    // polarity change is an explicit stop (see presentGroup chaining).
+    // A positive nominal voltage at positive DAC bias would rail the
+    // ADC, so each sign is measured only on the bias half where it
+    // stays in range (see buildQueue).
+    for (double step : uiSteps) {
+        coveringVoltages.append(kFullScaleFraction * 4.0 * step);
+        coveringVoltages.append(-kFullScaleFraction * 4.0 * step);
+    }
     const int nG = (int)gainSteps.size();
     zeroPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     zeroRefPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
@@ -311,27 +315,35 @@ void CalibrationDialog::buildQueue() {
         // centred gain point) -> Grounded (zero re-anchor; 0-div
         // knot doubles as the centred zero).
         if (unifiedStage == UnifiedStage::Voltages) {
-            for (double v : coveringVoltages) {
-                if (skippedVoltage.contains(v)) continue;
-                const double effV = enteredVoltage.value(v, v);
-                const int voltSlot = (int)std::distance(coveringVoltages.begin(),
-                                                        std::find(coveringVoltages.begin(), coveringVoltages.end(), v));
-                // Anchor-range only (the previous limiting logic):
-                // each signed anchor voltage calibrates its own range
-                // and no others -- small voltages never sweep wide
-                // ranges. Ranges keep their 0.5-3.5 div window check.
-                {
-                    const int g = ((voltSlot % nG) + nG) % nG;
-                    if (g >= 0 && g < nG && g < (int)uiSteps.size()) {
-                        const double divs = std::abs(effV) / uiSteps[g];
+            // Interleaved by magnitude: +a, then -a (explicit stop for
+            // the polarity change), then the next magnitude up.
+            for (size_t mi = 0; mi + 1 < coveringVoltages.size() || mi < coveringVoltages.size(); mi += 2) {
+                if (mi >= coveringVoltages.size()) break;
+                const int anchor = (int)(mi / 2) % nG;
+                for (size_t sgi = mi; sgi < mi + 2 && sgi < coveringVoltages.size(); ++sgi) {
+                    const double v = coveringVoltages[sgi];
+                    if (skippedVoltage.contains(v)) continue;
+                    const double effV = enteredVoltage.value(v, v);
+                    const int voltSlot = (int)sgi;
+                    // 1) Anchor range: full asymmetric bias sweep
+                    //    (sign rule), while deflection is in window.
+                    if (anchor >= 0 && anchor < nG && anchor < (int)uiSteps.size()) {
+                        const double divs = std::abs(effV) / uiSteps[anchor];
                         if (divs >= kMinDeflectionDiv && divs <= kMaxDeflectionDiv) {
                             for (int d : kBiasProbeDivs) {
-                                // Sign rule: signal and bias must not push
-                                // the same way (0-div knot both signs).
                                 if ((v > 0.0 && d > 0) || (v < 0.0 && d < 0)) continue;
-                                queue.append({g, v, false, d, voltSlot});
+                                queue.append({anchor, v, false, d, voltSlot});
                             }
                         }
+                    }
+                    // 2) Wider ranges: centred (0-div bias) points only,
+                    //    while the deflection is still order one div
+                    //    (>= kMinDeflectionDiv), stopping below that.
+                    for (int g = anchor + 1; g < nG && g < (int)uiSteps.size(); ++g) {
+                        const double divs = std::abs(effV) / uiSteps[g];
+                        if (divs < kMinDeflectionDiv) break;
+                        if (divs > kMaxDeflectionDiv) continue;
+                        queue.append({g, v, false, 0, voltSlot});
                     }
                 }
             }
@@ -469,13 +481,14 @@ void CalibrationDialog::presentGroup() {
                    "Prepare: dial in approx. %1 DC on both channels (check it on your "
                    "multimeter at the scope input), coupling DC, and leave it alone.\n"
                    "Enter the exact voltage below, then press OK once: the scope sweeps "
-                   "its own range (%1) at DC bias -3..+3 div (the 0-div knot there "
+                   "its own range (%2) at DC bias -3..+3 div (the 0-div knot there "
                    "is also the centred gain point; each sign only on the bias half "
-                   "where it stays in range), with no further prompts, then asks "
-                   "for the next voltage. Skip a voltage to omit it. Do not touch "
-                   "the inputs while a sweep runs; close to abort.")
-                    .arg(rangeLabel(point.gainId))
-                    .arg(formatVolts(point.targetV)));
+                   "where it stays in range), then centred points on wider ranges "
+                   "while the deflection is still order one div, with no further "
+                   "prompts, then stops for the next voltage. Skip a voltage to omit "
+                   "it. Do not touch the inputs while a sweep runs; close to abort.")
+                    .arg(formatVolts(point.targetV))
+                    .arg(rangeLabel(point.gainId)));
             voltageEdit->setValue(point.targetV);
             voltageEdit->show();
             stepSkipButton->setEnabled(true);
@@ -574,8 +587,6 @@ void CalibrationDialog::onStepOk() {
         for (size_t i = stepIndex; i < queue.size(); ++i) {
             const Point &q = queue[i];
             if (!q.zero && q.targetV == point.targetV) {
-                // Anchor-range only, re-checked against the entered value.
-                if (q.voltSlot >= 0 && q.gainId != ((q.voltSlot % nG) + nG) % nG) continue;
                 const double step = q.gainId < (int)uiSteps.size() ? uiSteps[q.gainId] : gainSteps[q.gainId];
                 const double divs = std::abs(v) / step;
                 if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
