@@ -47,9 +47,12 @@ class QPushButton;
 ///  3. Gain calibration — grounded reference sweep, covering-voltage
 ///     sweeps, then a second grounded sweep so the zero is recomputed
 ///     under the new gains (gain -> offset feedback) before solving.
-///  4. Point gain calibration — like (3) but only for the range(s)
-///     currently selected in the scope settings; replaces (a,b) for
-///     those entries only and leaves every other range untouched.
+///  4. Point gain calibration — only for the range(s) currently
+///     selected in the scope settings. No offset step: the user enters
+///     one shared voltage (pre-filled near full scale, editable) and
+///     a is scaled about the existing zero anchor so that voltage
+///     reads correctly; b moves only as that rescale requires, and
+///     every other range is untouched.
 /// After each section the draft is installed and the user's previous
 /// scope mode restored as a live preview before saving is offered.
 /// Points are stored as raw pedestal-blocked centres, so the affine

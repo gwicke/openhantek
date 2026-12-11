@@ -262,28 +262,26 @@ void CalibrationDialog::buildQueue() {
     queue.clear();
     const int nG = (int)gainSteps.size();
     if (phase == Phase::Offset || gainStage == GainStage::ZeroRef || gainStage == GainStage::ZeroAgain) {
-        if (phase == Phase::PointGain) {
-            QVector<int> gs = currentGainIds;
-            std::sort(gs.begin(), gs.end());
-            gs.erase(std::unique(gs.begin(), gs.end()), gs.end());
-            for (int g : gs)
-                if (g >= 0 && g < nG) queue.append({g, 0.0, true});
-        } else {
-            for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
-        }
+        for (int g = 0; g < nG; ++g) queue.append({g, 0.0, true});
         stepIndex = 0;
         return;
     }
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
     if (phase == Phase::PointGain) {
-        for (int g : currentGainIds) {
+        // One shared voltage for both channels: near the full scale of
+        // the widest current range. Each channel is then measured at
+        // its own current range with that same dialled-in voltage.
+        double v = 0.0;
+        QVector<int> gs = currentGainIds;
+        std::sort(gs.begin(), gs.end());
+        gs.erase(std::unique(gs.begin(), gs.end()), gs.end());
+        for (int g : gs) {
             if (g < 0 || g >= nG || g >= (int)uiSteps.size()) continue;
-            const double v = kFullScaleFraction * 4.0 * uiSteps[g];
-            if (!queue.isEmpty() && queue.last().gainId == g) continue;
-            bool dup = false;
-            for (const Point &q : queue) dup = dup || (q.gainId == g && !q.zero);
-            if (!dup) queue.append({g, v, false});
+            v = std::max(v, kFullScaleFraction * 4.0 * uiSteps[g]);
+            queue.append({g, v, false});
         }
+        // Re-stamp every point with the shared (widest) voltage.
+        for (Point &q : queue) q.targetV = v;
         stepIndex = 0;
         return;
     }
@@ -444,8 +442,16 @@ void CalibrationDialog::presentGroup() {
                                    ? settings->scope.gainSteps[point.gainId]
                                    : gainSteps[point.gainId]);
         stepLabel->setText(
-            tr("%1:\n"
-               "Prepare: dial in approx. %3 DC on both channels. This is just below %4's "
+            phase == Phase::PointGain
+                ? tr("%1:\n"
+                     "Prepare: apply this DC voltage to both channels (same voltage on CH1 and CH2). "
+                     "It is pre-filled just below the full scale of your current range; "
+                     "adjust it to the voltage actually present, measured at the scope input.\n"
+                     "Enter the exact voltage below, then press OK to measure the current range only. "
+                     "The stored offset is kept — only the gain is adjusted.")
+                      .arg(formatVolts(point.targetV))
+                : tr("%1:\n"
+                     "Prepare: dial in approx. %3 DC on both channels. This is just below %4's "
                "full scale (±%5); on the wider ranges in the sweep it will sit lower. "
                "Check it on your multimeter at the scope input.\n"
                "Enter the exact measured voltage below (pre-filled), then press OK to sweep "
@@ -545,14 +551,14 @@ void CalibrationDialog::restorePreviousMode() {
 }
 
 void CalibrationDialog::finishPhase() {
-    if ((phase == Phase::Gain || phase == Phase::PointGain) && gainStage == GainStage::ZeroRef) {
+    if (phase == Phase::Gain && gainStage == GainStage::ZeroRef) {
         gainStage = GainStage::Voltages;
         buildQueue();
         statusLabel->setText(tr("Reference zero captured. Now the covering voltages."));
         presentGroup();
         return;
     }
-    if ((phase == Phase::Gain || phase == Phase::PointGain) && gainStage == GainStage::Voltages) {
+    if (phase == Phase::Gain && gainStage == GainStage::Voltages) {
         // Zero again under the same (unchanged) input state transition:
         // gain changes move the rendered zero, so b must be re-anchored
         // before solving, or the pair never converges.
@@ -596,29 +602,32 @@ void CalibrationDialog::persistTable(bool currentOnly) {
 }
 
 void CalibrationDialog::solvePointGain() {
-    // Like the gain section, but restricted to each channel's currently
-    // selected range: aFit against the reference zero, b anchored to
-    // the post-voltage zero under the new a. Every other (channel,
-    // gainId) entry is left exactly as stored/drafted.
+    // No offset measurement: keep the existing zero anchor fixed and
+    // scale a about it so the measured centre lands on the entered
+    // voltage. The anchor is the pedestal code currently rendering
+    // 0 V under the stored (aOld,bOld):
+    //   aOld*z0 + bOld = zIdeal  =>  z0 = (zIdeal-bOld)/aOld
+    // New gain makes the entered voltage read exactly:
+    //   aNew = aOld * (mIdeal-zIdeal) / (aOld*mPed+bOld-zIdeal)
+    // bNew = zIdeal - aNew*z0  (same z0, so the zero does not move).
+    // Ranges without a usable deflection keep their stored (a,b).
     for (int ch = 0; ch < channels; ++ch) {
         const int g = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : -1;
         if (g < 0 || g >= (int)gainSteps.size()) continue;
         extrapolated[ch][g] = false;
-        const double zPed = zeroPed[ch][g], mPed = gainPtPed[ch][g], tgt = gainPtTarget[ch][g];
-        if (std::isnan(zPed)) continue;
+        const double mPed = gainPtPed[ch][g], tgt = gainPtTarget[ch][g];
+        if (std::isnan(mPed) || std::isnan(tgt)) continue;
         const double zIdeal = idealCode(ch, g, 0.0);
-        double a = table[ch][g].first;
-        double b = zIdeal - a * zPed;
-        const double zRef = std::isnan(zeroRefPed[ch][g]) ? zPed : zeroRefPed[ch][g];
-        if (!std::isnan(mPed) && !std::isnan(tgt) && std::abs(mPed - zRef) >= 1.0) {
-            const double mIdeal = idealCode(ch, g, tgt);
-            const double aFit = (mIdeal - zIdeal) / (mPed - zRef);
-            if (aFit > 0.5 && aFit < 2.0) {
-                a = aFit;
-                b = zIdeal - aFit * zPed;
-            }
-        }
-        table[ch][g] = qMakePair(a, b);
+        const double mIdeal = idealCode(ch, g, tgt);
+        const double aOld = table[ch][g].first, bOld = table[ch][g].second;
+        if (aOld == 0.0) continue;
+        const double renderedNow = aOld * mPed + bOld; // where the centre reads today
+        const double denom = renderedNow - zIdeal;
+        if (std::abs(denom) < 1.0) continue;
+        const double aNew = aOld * (mIdeal - zIdeal) / denom;
+        if (aNew < 0.5 || aNew > 2.0) continue;
+        const double z0 = (zIdeal - bOld) / aOld;
+        table[ch][g] = qMakePair(aNew, zIdeal - aNew * z0);
     }
 }
 
@@ -639,6 +648,9 @@ void CalibrationDialog::beginSection(Phase section) {
             extrapolated[ch][g] = false;
         }
     if (phase == Phase::PointGain) {
+        // No offset flow in this section: straight to the single
+        // shared-voltage measurement at the current ranges.
+        gainStage = GainStage::Voltages;
         currentGainIds.clear();
         for (int ch = 0; ch < channels; ++ch)
             currentGainIds.append((int)settings->scope.voltage[ch].gainStepIndex);
