@@ -64,16 +64,14 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     // neighbours at 1.7/0.7 divs. Wider ranges additionally measure at
     // the smaller anchors when inside the deflection window.
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
-    // Signed covering set, interleaved by magnitude (+a0, -a0, +a1,
-    // -a1, ...): each polarity is confirmed before the next, and the
-    // polarity change is an explicit stop (see presentGroup chaining).
-    // A positive nominal voltage at positive DAC bias would rail the
-    // ADC, so each sign is measured only on the bias half where it
-    // stays in range (see buildQueue).
-    for (double step : uiSteps) {
-        coveringVoltages.append(kFullScaleFraction * 4.0 * step);
-        coveringVoltages.append(-kFullScaleFraction * 4.0 * step);
-    }
+    // Positive covering set only for now: reversing polarity at the
+    // divider (e.g. 34 mV) injects too much switching noise into the
+    // capture to fit reliably. Negative-polarity gains are mirrored
+    // from the positive fits in solveUnified (A- := A+), and every
+    // bias knot off-centre inherits its mirror-side slope likewise.
+    // (The data model stays sign-split, so negative points can be
+    // re-enabled by re-adding signed anchors here.)
+    for (double step : uiSteps) coveringVoltages.append(kFullScaleFraction * 4.0 * step);
     const int nG = (int)gainSteps.size();
     zeroPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     zeroRefPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
@@ -315,16 +313,15 @@ void CalibrationDialog::buildQueue() {
         // centred gain point) -> Grounded (zero re-anchor; 0-div
         // knot doubles as the centred zero).
         if (unifiedStage == UnifiedStage::Voltages) {
-            // Interleaved by magnitude: +a, then -a (explicit stop for
-            // the polarity change), then the next magnitude up.
-            for (size_t mi = 0; mi + 1 < coveringVoltages.size() || mi < coveringVoltages.size(); mi += 2) {
-                if (mi >= coveringVoltages.size()) break;
-                const int anchor = (int)(mi / 2) % nG;
-                for (size_t sgi = mi; sgi < mi + 2 && sgi < coveringVoltages.size(); ++sgi) {
+            // Positive magnitudes ascending; each is its own prompt
+            // (input change stops the chain in onFinished).
+            for (size_t sgi = 0; sgi < coveringVoltages.size(); ++sgi) {
+                {
                     const double v = coveringVoltages[sgi];
                     if (skippedVoltage.contains(v)) continue;
                     const double effV = enteredVoltage.value(v, v);
                     const int voltSlot = (int)sgi;
+                    const int anchor = (int)(sgi % (size_t)nG);
                     // 1) Anchor range: full asymmetric bias sweep
                     //    (sign rule), while deflection is in window.
                     if (anchor >= 0 && anchor < nG && anchor < (int)uiSteps.size()) {
@@ -482,11 +479,12 @@ void CalibrationDialog::presentGroup() {
                    "multimeter at the scope input), coupling DC, and leave it alone.\n"
                    "Enter the exact voltage below, then press OK once: the scope sweeps "
                    "its own range (%2) at DC bias -3..+3 div (the 0-div knot there "
-                   "is also the centred gain point; each sign only on the bias half "
-                   "where it stays in range), then centred points on wider ranges "
-                   "while the deflection is still order one div, with no further "
-                   "prompts, then stops for the next voltage. Skip a voltage to omit "
-                   "it. Do not touch the inputs while a sweep runs; close to abort.")
+                   "is also the centred gain point), then centred points on wider "
+                   "ranges while the deflection is still order one div, with no "
+                   "further prompts, then stops for the next voltage. Positive "
+                   "voltages only; negative gains are mirrored from these. Skip a "
+                   "voltage to omit it. Do not touch the inputs while a sweep runs; "
+                   "close to abort.")
                     .arg(formatVolts(point.targetV))
                     .arg(rangeLabel(point.gainId)));
             voltageEdit->setValue(point.targetV);
@@ -810,7 +808,10 @@ QString CalibrationDialog::solveUnified() {
             }
             table[ch][g] = qMakePair(a, zIdeal0 - a * zPedFin);
             centredPos[ch][g] = std::isnan(aPos) ? a : aPos;
-            centredNeg[ch][g] = std::isnan(aNeg) ? a : aNeg;
+            // Negative polarity not measured (see ctor): mirror the
+            // positive fit. (aNeg would only exist if signed anchors
+            // are re-enabled.)
+            centredNeg[ch][g] = std::isnan(aNeg) ? centredPos[ch][g] : aNeg;
         }
         int nextMeasured = -1;
         for (int g = (int)gainSteps.size() - 1; g >= 0; --g) {
@@ -873,7 +874,10 @@ QString CalibrationDialog::solveUnified() {
                         if (std::isnan(aSym) && !std::isnan(aNeg)) aSym = aNeg;
                         if (!std::isnan(aSym) || !std::isnan(aPos) || !std::isnan(aNeg)) {
                             aK = std::isnan(aPos) ? (std::isnan(aSym) ? a0 : aSym) : aPos;
-                            aKn = std::isnan(aNeg) ? (std::isnan(aSym) ? a0 : aSym) : aNeg;
+                            // Mirror: no negative points are measured, so
+                            // the negative half-line reuses the positive
+                            // slope of this knot.
+                            aKn = std::isnan(aNeg) ? aK : aNeg;
                             bK = zIdeal - aK * zPed;
                             maxGainDev = std::max({maxGainDev, std::abs(aK - a0), std::abs(aKn - a0)});
                         } else {
