@@ -69,12 +69,14 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     biasProbePed = QVector<QVector<QVector<double>>>(
         channels, QVector<QVector<double>>(nG, QVector<double>(nBiasSlots, std::nan(""))));
     biasProbeOffsetReal = biasProbePed;
-    biasTable = QVector<QVector<QVector<QPair<double, double>>>>(
-        channels, QVector<QVector<QPair<double, double>>>(nG));
+    biasVoltPed = biasProbePed;
+    biasVoltOffsetReal = biasProbePed;
+    biasTable = QVector<QVector<QVector<DsoSettings::BiasKnot>>>(
+        channels, QVector<QVector<DsoSettings::BiasKnot>>(nG));
     biasDraft = biasTable;
     for (int ch = 0; ch < channels; ++ch)
         for (int g = 0; g < nG; ++g) {
-            biasTable[ch][g] = settings ? settings->biasCalibrationFor(unitKey, ch, g) : QVector<QPair<double, double>>{};
+            biasTable[ch][g] = settings ? settings->biasCalibrationFor(unitKey, ch, g) : QVector<DsoSettings::BiasKnot>{};
             biasDraft[ch][g] = biasTable[ch][g];
         }
     table = QVector<QVector<QPair<double, double>>>(channels, QVector<QPair<double, double>>(nG, qMakePair(1.0, 0.0)));
@@ -297,11 +299,14 @@ void CalibrationDialog::buildQueue() {
     }
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
     if (phase == Phase::Bias) {
-        // Automated full pass: every range x every bias step, grounded
-        // throughout (device-side changes only). One OK starts it; the
-        // points then run back-to-back (see onFinished chaining).
+        // Automated full pass: every range x every bias step. Stage
+        // Nominal applies one dialled non-zero voltage first (gain-
+        // at-bias); stage Grounded re-measures the zero under the
+        // same DAC conditions. Points run back-to-back after each OK.
+        const bool nominalStage = biasStage == BiasStage::Nominal;
         for (int g = 0; g < nG; ++g)
-            for (int divs : kBiasProbeDivs) queue.append({g, 0.0, true, divs});
+            for (int divs : kBiasProbeDivs)
+                queue.append({g, nominalStage ? biasNominalV : 0.0, !nominalStage, divs});
         stepIndex = 0;
         return;
     }
@@ -471,14 +476,30 @@ void CalibrationDialog::presentGroup() {
     const QString ranges = rangeNames.join(QStringLiteral(", "));
 
     if (phase == Phase::Bias) {
-        stepLabel->setText(
-            tr("Bias calibration — automated full pass:\n"
-               "Prepare: disconnect both inputs (or fit GND leads), coupling DC, and leave them alone.\n"
-               "Press OK once: the scope then sweeps every range at DC bias "
-               "-3, -2, -1, 0, +1, +2, +3 div (device-side changes only, %1 points "
-               "on each channel) with no further prompts. Do not touch the inputs "
-               "while it runs; close the dialog to abort.")
-                .arg((int)gainSteps.size() * 7));
+        if (biasStage == BiasStage::Nominal) {
+            stepLabel->setText(
+                tr("Bias calibration, stage 1 of 2 — nominal voltage:\n"
+                   "Prepare: dial in approx. %1 DC on both channels (check it on your "
+                   "multimeter at the scope input), coupling DC, and leave it alone.\n"
+                   "Enter the exact voltage below, then press OK once: the scope sweeps "
+                   "every range at DC bias -3..+3 div (%2 points per channel) with no "
+                   "further prompts. To keep the previous grounded-only knots, press "
+                   "Skip instead. Do not touch the inputs while it runs; close to abort.")
+                    .arg(formatVolts(point.targetV))
+                    .arg((int)gainSteps.size() * 7));
+            voltageEdit->setValue(point.targetV);
+            voltageEdit->show();
+            stepSkipButton->setEnabled(true);
+        } else {
+            stepLabel->setText(
+                tr("Bias calibration, stage 2 of 2 — grounded:\n"
+                   "Prepare: disconnect both inputs (or fit GND leads), coupling DC, "
+                   "and leave them alone.\n"
+                   "Press OK once: every range is re-swept at DC bias -3..+3 div "
+                   "(%1 points per channel) with no further prompts. "
+                   "Do not touch the inputs while it runs; close the dialog to abort.")
+                    .arg((int)gainSteps.size() * 7));
+        }
     } else if (point.zero) {
         stepLabel->setText(
             tr("Grounded zero:\n"
@@ -539,7 +560,7 @@ void CalibrationDialog::measureNextInGroup() {
     stepSkipButton->setEnabled(false);
     voltageEdit->hide();
     statusLabel->setText(phase == Phase::Bias
-                             ? tr("Bias probe: %1, bias %2 div…").arg(rangeLabel(point.gainId))
+                             ? tr("Bias calibration: %1, bias %2 div…").arg(rangeLabel(point.gainId))
                                    .arg(point.biasDivs >= 0 ? QStringLiteral("+") + QString::number(point.biasDivs)
                                                             : QString::number(point.biasDivs))
                              : tr("Measuring %1…").arg(rangeLabel(point.gainId)));
@@ -553,6 +574,8 @@ void CalibrationDialog::onStepOk() {
     if (!point.zero && !enteredVoltage.contains(point.targetV)) {
         const double v = voltageEdit->value();
         enteredVoltage[point.targetV] = v;
+        if (phase == Phase::Bias && biasStage == BiasStage::Nominal)
+            biasVoltageTarget = v;
         // Only run ranges whose deflection window supports the exact value.
         const std::vector<double> &uiSteps = settings->scope.gainSteps;
         QVector<Point> kept;
@@ -578,6 +601,8 @@ void CalibrationDialog::onStepSkip() {
     const Point &point = queue[stepIndex];
     if (point.zero) return;
     skippedVoltage.insert(point.targetV);
+    if (phase == Phase::Bias && biasStage == BiasStage::Nominal)
+        biasVoltageTarget = 0.0;
     // Drop this voltage's remaining queued points; present the next
     // group (which waits for OK again — skipping never auto-starts).
     while (stepIndex < queue.size() && !queue[stepIndex].zero &&
@@ -611,6 +636,15 @@ void CalibrationDialog::restorePreviousMode() {
 }
 
 void CalibrationDialog::finishPhase() {
+    if (phase == Phase::Bias && biasStage == BiasStage::Nominal) {
+        // Voltage sweep done (or the whole stage was skipped, which
+        // lands here with an empty queue): capture the entered target
+        // and re-measure grounded under identical DAC conditions.
+        biasStage = BiasStage::Grounded;
+        buildQueue();
+        presentGroup();
+        return;
+    }
     if (phase == Phase::Bias) {
         // Solve 7-knot residual tables per (channel, range) from the
         // grounded sweep, install as a live preview, offer Save.
@@ -679,11 +713,14 @@ void CalibrationDialog::finishPhase() {
 }
 
 void CalibrationDialog::installBiasTable() {
-    std::vector<std::vector<std::vector<QPair<double, double>>>> t;
+    std::vector<std::vector<std::vector<Dso::ControlSettings::BiasKnot>>> t;
     for (int ch = 0; ch < channels; ++ch) {
-        std::vector<std::vector<QPair<double, double>>> row;
-        for (int g = 0; g < (int)gainSteps.size(); ++g)
-            row.emplace_back(biasDraft[ch][g].begin(), biasDraft[ch][g].end());
+        std::vector<std::vector<Dso::ControlSettings::BiasKnot>> row;
+        for (int g = 0; g < (int)gainSteps.size(); ++g) {
+            std::vector<Dso::ControlSettings::BiasKnot> knots;
+            for (const auto &k : biasDraft[ch][g]) knots.push_back({k.fraction, k.a, k.b});
+            row.push_back(std::move(knots));
+        }
         t.push_back(row);
     }
     QMetaObject::invokeMethod(dsoControl, [this, t]() { dsoControl->setBiasCalibrationTable(t); },
@@ -698,46 +735,88 @@ void CalibrationDialog::persistBiasTable() {
 }
 
 QString CalibrationDialog::solveBiasKnots() {
-    // Residual per measured knot, relative to the 0-div knot of the same
-    // (channel, range) so DAC-centre behaviour (already covered by the
-    // offset/gain table, calibrated at DAC 0.5) is untouched:
-    //   r(f) = [a*p(f)+b - off(f)*255] - [a*p(0)+b - off(0)*255]
-    // Incomplete sweeps keep the stored knots for that (ch,g).
+    // Two-point solve per knot: grounded centre pins (A, B) through the
+    // known zero; the nominal-voltage centre pins the gain-at-bias.
+    // Relative to the 0-div knot of the same sweep, whose (A, B) are
+    // pinned to the stored affine (a, b) -- DAC-centre behaviour and
+    // the other sections are untouched (as with the v1 residuals):
+    //   A(f) = a0 * (mIdeal - zIdeal) / (mPed - zPed)   [nominal knot]
+    //   B(f) = zIdeal(f) - A(f) * zPed(f)               [grounded knot]
+    // expressed relative to the stored (a, b) via the 0-div knot:
+    //   A_rel(f) = A(f)/a0,  B_rel(f) = B(f) - b0 + (a0 - A(f))*zPed0 ... 
+    // (kept in absolute form here: knots store absolute (A, B); the
+    // 0-div knot is forced to (a, b) exactly.)
+    // Ranges missing either sweep keep their stored knots.
     const int nSlots = (int)(sizeof(kBiasProbeDivs) / sizeof(kBiasProbeDivs[0]));
     int zeroSlot = -1;
     for (int s = 0; s < nSlots; ++s)
         if (kBiasProbeDivs[s] == 0) zeroSlot = s;
+    const bool hasNominal = biasVoltageTarget != 0.0;
     QStringList lines;
     for (int ch = 0; ch < channels; ++ch) {
         for (int g = 0; g < (int)gainSteps.size(); ++g) {
-            const double a = table[ch][g].first, b = table[ch][g].second;
-            double r0 = std::nan("");
-            if (zeroSlot >= 0 && !std::isnan(biasProbePed[ch][g][zeroSlot]) &&
-                !std::isnan(biasProbeOffsetReal[ch][g][zeroSlot]))
-                r0 = a * biasProbePed[ch][g][zeroSlot] + b -
-                     biasProbeOffsetReal[ch][g][zeroSlot] * 255.0;
-            QVector<QPair<double, double>> knots;
-            double maxAbs = 0.0;
-            for (int s = 0; s < nSlots; ++s) {
-                const double ped = biasProbePed[ch][g][s], off = biasProbeOffsetReal[ch][g][s];
-                if (std::isnan(ped) || std::isnan(off) || std::isnan(r0)) continue;
-                const double r = (a * ped + b - off * 255.0) - r0;
-                maxAbs = std::max(maxAbs, std::abs(r));
-                knots.append(qMakePair(off, r));
+            const double a0 = table[ch][g].first, b0 = table[ch][g].second;
+            // 0-div anchors from this sweep.
+            double zPed0 = std::nan(""), mPed0 = std::nan("");
+            double off0 = std::nan(""), offM0 = std::nan("");
+            if (zeroSlot >= 0) {
+                zPed0 = biasProbePed[ch][g][zeroSlot];
+                off0 = biasProbeOffsetReal[ch][g][zeroSlot];
+                if (hasNominal) {
+                    mPed0 = biasVoltPed[ch][g][zeroSlot];
+                    offM0 = biasVoltOffsetReal[ch][g][zeroSlot];
+                }
             }
-            if ((int)knots.size() == nSlots) {
+            QVector<DsoSettings::BiasKnot> knots;
+            double maxGainDev = 0.0;
+            bool complete = !std::isnan(zPed0) && !std::isnan(off0);
+            if (complete && hasNominal && (std::isnan(mPed0) || std::isnan(offM0))) complete = false;
+            if (complete) {
+                for (int s = 0; s < nSlots; ++s) {
+                    const double zPed = biasProbePed[ch][g][s];
+                    const double off = biasProbeOffsetReal[ch][g][s];
+                    if (std::isnan(zPed) || std::isnan(off)) { complete = false; break; }
+                    const double zIdeal = off * 255.0;
+                    double aK = a0, bK = b0;
+                    if (s == zeroSlot) {
+                        aK = a0; bK = b0;
+                    } else if (hasNominal) {
+                        const double mPed = biasVoltPed[ch][g][s];
+                        const double offM = biasVoltOffsetReal[ch][g][s];
+                        const double mIdeal = offM * 255.0 + biasVoltageTarget / gainSteps[g] * 255.0;
+                        const double zIdealM = offM * 255.0;
+                        // Gain at this bias, then re-anchor b on the grounded centre:
+                        const double denom = mPed - zPed;
+                        if (std::isnan(mPed) || std::abs(denom) < 1.0) { complete = false; break; }
+                        const double aFit = (mIdeal - zIdealM) / denom;
+                        if (aFit < 0.5 || aFit > 2.0) { complete = false; break; }
+                        aK = aFit;
+                        bK = zIdeal - aFit * zPed;
+                        maxGainDev = std::max(maxGainDev, std::abs(aFit - a0));
+                    } else {
+                        // Grounded-only (nominal stage skipped): offset-only
+                        // residual relative to the 0-div rendered zero, as v1
+                        // but folded into B: B(f) = b0 - r(f), A = a0.
+                        const double r0 = a0 * zPed0 + b0 - off0 * 255.0;
+                        const double r = (a0 * zPed + b0 - off * 255.0) - r0;
+                        aK = a0;
+                        bK = b0 - r;
+                    }
+                    knots.append({off, aK, bK});
+                }
+            }
+            if (complete && (int)knots.size() == nSlots) {
                 std::sort(knots.begin(), knots.end(),
-                          [](const QPair<double, double> &x, const QPair<double, double> &y) { return x.first < y.first; });
+                          [](const DsoSettings::BiasKnot &x, const DsoSettings::BiasKnot &y) { return x.fraction < y.fraction; });
                 biasDraft[ch][g] = knots;
-                qDebug("calib bias knots ch %d g %d maxAbs %.3f codes", ch, g, maxAbs);
+                qDebug("calib bias knots ch %d g %d maxGainDev %.4f (a0 %.4f)", ch, g, maxGainDev, a0);
             } else {
-                qDebug("calib bias knots ch %d g %d INCOMPLETE (%d/%d points), keeping stored",
-                       ch, g, (int)knots.size(), nSlots);
+                qDebug("calib bias knots ch %d g %d INCOMPLETE, keeping stored", ch, g);
             }
-            lines.append(tr("CH%1 %2: %3, max|r| %4 codes")
+            lines.append(tr("CH%1 %2: %3, max|ΔA| %4")
                              .arg(ch + 1).arg(rangeLabel(g))
-                             .arg((int)knots.size() == nSlots ? tr("knots solved") : tr("kept stored (incomplete)"))
-                             .arg(maxAbs, 0, 'f', 2));
+                             .arg(complete ? tr("knots solved") : tr("kept stored (incomplete)"))
+                             .arg(maxGainDev, 0, 'f', 4));
         }
     }
     return lines.join("\n");
@@ -810,6 +889,19 @@ void CalibrationDialog::beginSection(Phase section) {
         }
     if (phase == Phase::Bias) {
         gainStage = GainStage::Voltages;
+        biasStage = BiasStage::Nominal;
+        biasVoltageTarget = 0.0;
+        // Nominal point: ~just below one third of the widest presented
+        // range (~6.8 V for the 2150's +-20 V top range): fits the
+        // 0.5-3.5 div window on the upper ranges, pruned elsewhere.
+        {
+            const std::vector<double> &uiSteps = settings->scope.gainSteps;
+            biasNominalV = uiSteps.empty() ? 1.0 : kFullScaleFraction * 4.0 * uiSteps.back();
+        }
+        for (auto &byGain : biasVoltPed)
+            for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
+        for (auto &byGain : biasVoltOffsetReal)
+            for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
         for (auto &byGain : biasProbePed)
             for (auto &row : byGain) std::fill(row.begin(), row.end(), std::nan(""));
         for (auto &byGain : biasProbeOffsetReal)
@@ -929,10 +1021,16 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
             for (int s = 0; s < (int)(sizeof(kBiasProbeDivs) / sizeof(kBiasProbeDivs[0])); ++s)
                 if (kBiasProbeDivs[s] == point.biasDivs) slot = s;
             if (slot >= 0) {
-                biasProbePed[ch][g][slot] = ped;
-                biasProbeOffsetReal[ch][g][slot] = offsets[ch];
-                qDebug("calib bias pt ch %d g %d biasDiv %+d offsetReal %.6f ped %.3f",
-                       ch, g, point.biasDivs, offsets[ch], ped);
+                if (point.zero) {
+                    biasProbePed[ch][g][slot] = ped;
+                    biasProbeOffsetReal[ch][g][slot] = offsets[ch];
+                } else {
+                    biasVoltPed[ch][g][slot] = ped;
+                    biasVoltOffsetReal[ch][g][slot] = offsets[ch];
+                }
+                qDebug("calib bias pt ch %d g %d biasDiv %+d %s offsetReal %.6f ped %.3f",
+                       ch, g, point.biasDivs, point.zero ? "grounded" : "nominal",
+                       offsets[ch], ped);
             }
         }
         else if (point.zero) {
@@ -956,7 +1054,7 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
         }
         else { gainPtPed[ch][g] = ped; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
-    // Bias probe is a fully automated pass: grounded throughout, all
+    // Bias calibration is a fully automated pass: all
     // remaining points follow back-to-back after the single OK.
     if (phase == Phase::Bias) {
         if (stepIndex < (size_t)queue.size()) { measureNextInGroup(); return; }

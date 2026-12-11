@@ -143,11 +143,19 @@ prompt.
 
 ### Storage
 
+v2 (gain-at-bias is real: at -3 div bias the effective gain shifts
+~1.7% on CH1, measured -- grounded fits alone cannot fix that):
+
 ```text
-calibration/<unitKey>/bias/<ch>/<gainId>/f<k>     (fraction)
-calibration/<unitKey>/bias/<ch>/<gainId>/r<k>     (residual, codes, double)
-calibration/<unitKey>/bias/<ch>/<gainId>/date
+calibration/<unitKey>/bias2/<ch>/<gainId>/k<k>/{f,a,b}
+calibration/<unitKey>/bias2/<ch>/<gainId>/{count,date}
 ```
+
+Each knot stores the full affine (A, B) for its DAC fraction,
+solved from two points (grounded + one dialled nominal voltage);
+the 0-div knot is pinned to the stored (a, b). Legacy v1 "bias"
+residual-only knots are superseded (readers fall back to no v2
+table; re-run the bias section to regenerate as v2).
 
 alongside the existing `gain/<ch>/<gainId>` keys
 (`DsoSettings::gainCalibrationFor` pattern). Loaded at startup in

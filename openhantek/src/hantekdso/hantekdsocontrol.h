@@ -326,8 +326,8 @@ class HantekDsoControl : public QObject {
     /// Install/replace the bias-residual knot table:
     /// [channel][gainId] = sorted (offsetReal, residualCodes) pairs.
     void setBiasCalibrationTable(
-        const std::vector<std::vector<std::vector<QPair<double, double>>>> &table);
-    const std::vector<std::vector<std::vector<QPair<double, double>>>> &getBiasCalibrationTable() const {
+        const std::vector<std::vector<std::vector<Dso::ControlSettings::BiasKnot>>> &table);
+    const std::vector<std::vector<std::vector<Dso::ControlSettings::BiasKnot>>> &getBiasCalibrationTable() const {
         return controlsettings.biasCalibration;
     }
     const std::vector<std::vector<QPair<double, double>>> &getGainCalibrationTable() const {

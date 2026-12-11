@@ -8,6 +8,8 @@
 #include <QPair>
 #include <QVector>
 
+#include "settings.h"
+
 class DsoSettings;
 class HantekDsoControl;
 class QLabel;
@@ -100,6 +102,10 @@ class CalibrationDialog : public QDialog {
     /// Sub-stages of the gain section: reference zero, covering
     /// voltages, then zero again so b is anchored under the new a.
     enum class GainStage { ZeroRef, Voltages, ZeroAgain };
+    /// Sub-stages of the bias section: nominal voltage sweep, then
+    /// grounded sweep (so the pair is measured under identical DAC
+    /// conditions and the gain-at-bias fit cannot drift against it).
+    enum class BiasStage { Nominal, Grounded };
 
     void buildQueue();
     void beginSection(Phase section);
@@ -176,10 +182,17 @@ class CalibrationDialog : public QDialog {
     /// Bias section: grounded ped centre [ch][gainId][biasSlot], and
     /// the offsetReal snapshot that produced it. Slots index kBiasDivs.
     QVector<QVector<QVector<double>>> biasProbePed;
+    /// Non-zero nominal-voltage centres [ch][gainId][biasSlot] and the
+    /// target volts applied (shared for both channels).
+    QVector<QVector<QVector<double>>> biasVoltPed;
+    QVector<QVector<QVector<double>>> biasVoltOffsetReal;
+    double biasVoltageTarget = 0.0;   ///< entered nominal volts (0 = stage skipped)
+    BiasStage biasStage = BiasStage::Nominal;
+    double biasNominalV = 0.0;        ///< nominal point voltage key for enteredVoltage
     QVector<QVector<QVector<double>>> biasProbeOffsetReal;
     /// Bias knots: stored table [ch][gainId] and working draft.
-    QVector<QVector<QVector<QPair<double, double>>>> biasTable;
-    QVector<QVector<QVector<QPair<double, double>>>> biasDraft;
+    QVector<QVector<QVector<DsoSettings::BiasKnot>>> biasTable;
+    QVector<QVector<QVector<DsoSettings::BiasKnot>>> biasDraft;
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;
