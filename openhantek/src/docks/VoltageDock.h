@@ -69,6 +69,11 @@ class VoltageDock : public QDockWidget {
     /// gain (whole divs -3..+3 in volts; stored divs are preserved).
     void refreshDcBiasComboBox(ChannelID channel);
 
+    /// \brief Enable/disable a channel's DC-bias dropdown for its current
+    /// coupling (a DC bias is meaningless with AC coupling, which blocks
+    /// the DC component; the stored bias itself is left untouched).
+    void updateDcBiasEnabled(ChannelID channel);
+
     std::vector<ChannelBlock> channelBlocks;
 
     DsoSettingsScope *scope; ///< The settings provided by the parent class

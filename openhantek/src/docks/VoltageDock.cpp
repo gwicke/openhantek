@@ -102,6 +102,7 @@ VoltageDock::VoltageDock(DsoSettingsScope *scope, const Dso::ControlSpecificatio
         connect(b.miscComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), [this,channel,spec,scope](int index){
             this->scope->voltage[channel].couplingOrMathIndex = (unsigned)index;
             if (channel < spec->channels) {
+                updateDcBiasEnabled(channel);
                 emit couplingChanged(channel, scope->coupling(channel, spec));
             } else {
                 emit modeChanged(Dso::getMathMode(this->scope->voltage[channel]));
@@ -129,6 +130,7 @@ void VoltageDock::setCoupling(ChannelID channel, unsigned couplingIndex) {
     if (couplingIndex >= spec->couplings.size()) return;
     QSignalBlocker blocker(channelBlocks[channel].miscComboBox);
     channelBlocks[channel].miscComboBox->setCurrentIndex((int)couplingIndex);
+    updateDcBiasEnabled(channel);
 }
 
 void VoltageDock::setGain(ChannelID channel, unsigned gainStepIndex) {
@@ -182,6 +184,14 @@ void VoltageDock::refreshDcBiasComboBox(ChannelID channel) {
         std::clamp(scope->voltage[channel].dcBiasDivs, -3.0, 3.0)));
     comboBox->setCurrentIndex(index < 0 ? halfDivs : index);
 }
+void VoltageDock::updateDcBiasEnabled(ChannelID channel) {
+    if (channel >= spec->channels) return;
+    const unsigned idx = scope->voltage[channel].couplingOrMathIndex;
+    const bool ac = idx < spec->couplings.size() &&
+                    spec->couplings[idx] == Dso::Coupling::AC;
+    channelBlocks[channel].dcBiasComboBox->setEnabled(!ac);
+}
+
 void VoltageDock::setUsed(ChannelID channel, bool used) {
     if (channel >= scope->voltage.size()) return;
     QSignalBlocker blocker(channelBlocks[channel].usedCheckBox);
