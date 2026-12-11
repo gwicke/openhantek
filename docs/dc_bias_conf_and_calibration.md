@@ -143,12 +143,12 @@ prompt.
 
 ### Storage
 
-v2 (gain-at-bias is real: at -3 div bias the effective gain shifts
+v3 (gain-at-bias is real and asymmetric: at -3 div bias the effective gain shifts
 ~1.7% on CH1, measured -- grounded fits alone cannot fix that):
 
 ```text
-calibration/<unitKey>/bias2/<ch>/<gainId>/k<k>/{f,a,b}
-calibration/<unitKey>/bias2/<ch>/<gainId>/{count,date}
+calibration/<unitKey>/bias3/<ch>/<gainId>/k<k>/{f,a,an,b,z}
+calibration/<unitKey>/bias3/<ch>/<gainId>/{count,date}
 ```
 
 Each knot stores the full affine (A, B) for its DAC fraction,
@@ -156,6 +156,16 @@ solved from two points (grounded + one dialled nominal voltage);
 the 0-div knot is pinned to the stored (a, b). Legacy v1 "bias"
 residual-only knots are superseded (readers fall back to no v2
 table; re-run the bias section to regenerate as v2).
+
+v3 replaces v2 with asymmetric knots (gain-at-bias depends on the
+sign of the deflection about the grounded zero): each knot stores
+(A+, A-, B+, zeroCode). Conversion selects the half-line by the
+sign of (ped - zeroCode); the negative intercept follows from
+continuity at zeroCode. The unified pass measures a signed covering
+set (+- each anchor voltage); a positive voltage is swept only at
+non-positive bias and vice versa (the ADC window rule), and each
+side's slope is fitted separately (falling back to the symmetric
+slope, then the centred gain).
 
 alongside the existing `gain/<ch>/<gainId>` keys
 (`DsoSettings::gainCalibrationFor` pattern). Loaded at startup in

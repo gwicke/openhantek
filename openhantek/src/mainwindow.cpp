@@ -296,7 +296,7 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
             for (size_t g = 0; g < spec->gain.size(); ++g) {
                 std::vector<Dso::ControlSettings::BiasKnot> knots;
                 for (const auto &k : mSettings->biasCalibrationFor(unitKey, (int)ch, (int)g))
-                    knots.push_back({k.fraction, k.a, k.b});
+                    knots.push_back({k.fraction, k.a, k.aNeg, k.b, k.zero});
                 row.push_back(std::move(knots));
             }
             biasTable.push_back(row);

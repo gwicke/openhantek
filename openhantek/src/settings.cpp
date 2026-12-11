@@ -11,6 +11,7 @@
 #include "dsowidget.h"
 
 #include <algorithm>
+#include <cmath>
 
 /// \brief Set the number of channels.
 /// \param channels The new channel count, that will be applied to lists.
@@ -351,26 +352,38 @@ void DsoSettings::setGainCalibrationFor(const QString &key, int channel, int gai
 QVector<DsoSettings::BiasKnot> DsoSettings::biasCalibrationFor(const QString &key, int channel, int gainId) const {
     QVector<BiasKnot> knots;
     if (key.isEmpty()) return knots;
-    // v2 first: calibration/<key>/bias2/<ch>/<g>/k<k> {f, a, b}
-    const QString base2 = QString("calibration/%1/bias2/%2/%3").arg(key).arg(channel).arg(gainId);
-    const int count2 = store->value(base2 + "/count", 0).toInt();
-    if (count2 > 0) {
-        for (int k = 0; k < count2; ++k) {
-            const QString kb = base2 + QString("/k%1").arg(k);
+    // v3 first: calibration/<key>/bias3/<ch>/<g>/k<k> {f, a, an, b}
+    const QString base3 = QString("calibration/%1/bias3/%2/%3").arg(key).arg(channel).arg(gainId);
+    const int count3 = store->value(base3 + "/count", 0).toInt();
+    if (count3 > 0) {
+        for (int k = 0; k < count3; ++k) {
+            const QString kb = base3 + QString("/k%1").arg(k);
             if (!store->contains(kb + "/f")) continue;
-            knots.append({store->value(kb + "/f").toDouble(),
-                          store->value(kb + "/a", 1.0).toDouble(),
-                          store->value(kb + "/b", 0.0).toDouble()});
+            const double a = store->value(kb + "/a", 1.0).toDouble();
+            knots.append({store->value(kb + "/f").toDouble(), a,
+                          store->value(kb + "/an", a).toDouble(),
+                          store->value(kb + "/b", 0.0).toDouble(),
+                          store->value(kb + "/z", std::nan("")).toDouble()});
         }
         std::sort(knots.begin(), knots.end(),
                   [](const BiasKnot &x, const BiasKnot &y) { return x.fraction < y.fraction; });
         return knots;
     }
-    // Legacy v1: calibration/<key>/bias/<ch>/<g>/k<k> {f, r}. The v1
-    // application was code' = a*ped + b - r(f), i.e. B(f) = b - r(f)
-    // with A(f) = a constant. The caller supplies a/b via the gain
-    // table at load time; here we return a=NaN marker replaced by
-    // the caller -- kept simple: caller converts v1 itself.
+    // v2 fallback: calibration/<key>/bias2/<ch>/<g>/k<k> {f, a, b} (symmetric)
+    const QString base2 = QString("calibration/%1/bias2/%2/%3").arg(key).arg(channel).arg(gainId);
+    const int count2 = store->value(base2 + "/count", 0).toInt();
+    for (int k = 0; k < count2; ++k) {
+        const QString kb = base2 + QString("/k%1").arg(k);
+        if (!store->contains(kb + "/f")) continue;
+        const double a = store->value(kb + "/a", 1.0).toDouble();
+        const double f = store->value(kb + "/f").toDouble();
+        const double b = store->value(kb + "/b", 0.0).toDouble();
+        // v2 symmetric line crosses zero volts at ped = (f*255 - b)/a.
+        const double zero = (a != 0.0) ? (f * 255.0 - b) / a : f * 255.0;
+        knots.append({f, a, a, b, zero});
+    }
+    std::sort(knots.begin(), knots.end(),
+              [](const BiasKnot &x, const BiasKnot &y) { return x.fraction < y.fraction; });
     return knots;
 }
 
@@ -380,18 +393,22 @@ void DsoSettings::setBiasCalibrationFor(const QString &key, int channel, int gai
     QVector<BiasKnot> knots = knotsIn;
     std::sort(knots.begin(), knots.end(),
               [](const BiasKnot &x, const BiasKnot &y) { return x.fraction < y.fraction; });
-    const QString base = QString("calibration/%1/bias2/%2/%3").arg(key).arg(channel).arg(gainId);
+    const QString base = QString("calibration/%1/bias3/%2/%3").arg(key).arg(channel).arg(gainId);
     const int oldCount = store->value(base + "/count", 0).toInt();
     for (int k = oldCount - 1; k >= (int)knots.size(); --k) {
         store->remove(base + QString("/k%1/f").arg(k));
         store->remove(base + QString("/k%1/a").arg(k));
+        store->remove(base + QString("/k%1/an").arg(k));
         store->remove(base + QString("/k%1/b").arg(k));
+        store->remove(base + QString("/k%1/z").arg(k));
     }
     for (int k = 0; k < knots.size(); ++k) {
         const QString kb = base + QString("/k%1").arg(k);
         store->setValue(kb + "/f", knots[k].fraction);
         store->setValue(kb + "/a", knots[k].a);
+        store->setValue(kb + "/an", knots[k].aNeg);
         store->setValue(kb + "/b", knots[k].b);
+        store->setValue(kb + "/z", knots[k].zero);
     }
     store->setValue(base + "/count", knots.size());
     store->setValue(base + "/date", QDateTime::currentDateTime().toString(Qt::ISODate));
@@ -402,6 +419,8 @@ void DsoSettings::clearBiasCalibrationFor(const QString &key, int channel, int g
     if (key.isEmpty()) return;
     const QString base = QString("calibration/%1/bias/%2/%3").arg(key).arg(channel).arg(gainId);
     const QString base2 = QString("calibration/%1/bias2/%2/%3").arg(key).arg(channel).arg(gainId);
+    const QString base3 = QString("calibration/%1/bias3/%2/%3").arg(key).arg(channel).arg(gainId);
+    store->remove(base3);
     store->remove(base2);
     store->remove(base + "/count");
     store->remove(base + "/date");

@@ -72,13 +72,15 @@ struct ControlSettings {
     /// code' = a*code + b. Identity (1,0) by default / when unmeasured.
     /// Indexed [channel][gainId], sized to the specification.
     std::vector<std::vector<QPair<double, double>>> gainCalibration;
-    /// Bias knots v2 (dc_bias_conf_and_calibration.md Proposal B):
-    /// per (channel,gainId), sorted (offsetReal, A, B) triples. At DAC
-    /// fraction f the affine result is replaced by A(f)*ped + B(f)
-    /// (interpolated between knots, clamped outside; the 0-div knot
-    /// carries the stored (a, b) so DAC-centre behaviour is unchanged).
+    /// Bias knots v3 (dc_bias_conf_and_calibration.md Proposal B):
+    /// per (channel,gainId), sorted (offsetReal, A+, A-, B) quadruples.
+    /// At DAC fraction f the affine result is replaced by
+    /// A_sign(f)*ped + B(f), A_sign selected by the sign of
+    /// (ped - zeroCode) (asymmetric gain-at-bias), interpolated
+    /// between knots and clamped outside; the 0-div knot carries the
+    /// stored (a, b) so DAC-centre behaviour is unchanged.
     /// Empty = no bias correction. Indexed [channel][gainId].
-    struct BiasKnot { double fraction; double a; double b; };
+    struct BiasKnot { double fraction; double a; double aNeg; double b; double zero; };
     std::vector<std::vector<std::vector<BiasKnot>>> biasCalibration;
 };
 }

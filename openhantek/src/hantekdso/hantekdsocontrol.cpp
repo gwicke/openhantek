@@ -432,24 +432,32 @@ void HantekDsoControl::setBiasCalibrationTable(
 }
 
 namespace {
-/// Interpolated (A, B) at DAC fraction f from sorted bias knots;
-/// clamps outside the tabulated range. Returns false when no knots.
+/// Interpolated (A+, A-, B+, zeroCode) at DAC fraction f from sorted
+/// bias knots; clamps outside the tabulated range. Returns false
+/// when no knots. B+ is the positive-side intercept; the negative
+/// intercept follows from continuity at zeroCode.
 bool biasABAt(const std::vector<Dso::ControlSettings::BiasKnot> &knots, double f,
-              double &aOut, double &bOut) {
+              double &aPosOut, double &aNegOut, double &bOut, double &zeroOut) {
     if (knots.empty()) return false;
-    if (f <= knots.front().fraction) { aOut = knots.front().a; bOut = knots.front().b; return true; }
-    if (f >= knots.back().fraction) { aOut = knots.back().a; bOut = knots.back().b; return true; }
+    if (f <= knots.front().fraction) {
+        aPosOut = knots.front().a; aNegOut = knots.front().aNeg; bOut = knots.front().b; zeroOut = knots.front().zero; return true;
+    }
+    if (f >= knots.back().fraction) {
+        aPosOut = knots.back().a; aNegOut = knots.back().aNeg; bOut = knots.back().b; zeroOut = knots.back().zero; return true;
+    }
     for (size_t k = 1; k < knots.size(); ++k) {
         if (f <= knots[k].fraction) {
             const double f0 = knots[k - 1].fraction, f1 = knots[k].fraction;
-            if (f1 == f0) { aOut = knots[k].a; bOut = knots[k].b; return true; }
+            if (f1 == f0) { aPosOut = knots[k].a; aNegOut = knots[k].aNeg; bOut = knots[k].b; zeroOut = knots[k].zero; return true; }
             const double w = (f - f0) / (f1 - f0);
-            aOut = knots[k - 1].a + (knots[k].a - knots[k - 1].a) * w;
+            aPosOut = knots[k - 1].a + (knots[k].a - knots[k - 1].a) * w;
+            aNegOut = knots[k - 1].aNeg + (knots[k].aNeg - knots[k - 1].aNeg) * w;
             bOut = knots[k - 1].b + (knots[k].b - knots[k - 1].b) * w;
+            zeroOut = knots[k - 1].zero + (knots[k].zero - knots[k - 1].zero) * w;
             return true;
         }
     }
-    aOut = knots.back().a; bOut = knots.back().b;
+    aPosOut = knots.back().a; aNegOut = knots.back().aNeg; bOut = knots.back().b; zeroOut = knots.back().zero;
     return true;
 }
 } // namespace
@@ -676,8 +684,23 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
                     // is unchanged. No knots = plain affine as before.
                     double aEff = a, bEff = b;
                     if (channel < controlsettings.biasCalibration.size() &&
-                        gainID < controlsettings.biasCalibration[channel].size())
-                        biasABAt(controlsettings.biasCalibration[channel][gainID], offset, aEff, bEff);
+                        gainID < controlsettings.biasCalibration[channel].size()) {
+                        double aPos = a, aNeg = a, bBias = b, zeroCode = offset * 255.0;
+                        if (biasABAt(controlsettings.biasCalibration[channel][gainID], offset, aPos, aNeg, bBias, zeroCode)) {
+                            // Asymmetric gain-at-bias: sign is taken about
+                            // this knot's grounded zero code. B+ is the
+                            // positive-side intercept; the negative-side
+                            // intercept follows from continuity at zeroCode
+                            // (both half-lines render zero volts there).
+                            if (dataBuf >= zeroCode) {
+                                aEff = aPos;
+                                bEff = bBias;
+                            } else {
+                                aEff = aNeg;
+                                bEff = bBias + (aPos - aNeg) * zeroCode;
+                            }
+                        }
+                    }
                     dataBuf = aEff * dataBuf + bEff;
                 }
                 dataBuf -= shiftDataBuf;

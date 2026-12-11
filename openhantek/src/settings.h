@@ -52,12 +52,13 @@ class DsoSettings {
     /// Empty when unset (identity correction). Residual is defined
     /// relative to DAC centre (0 residual at the 0-div knot when
     /// calibrated there).
-    /// Bias knots v2: (offsetReal, A, B) triples; the correction at
-    /// DAC fraction f is A(f)*ped + B(f) replacing the affine result
-    /// (see setBiasCalibrationTable). Version key "bias2" holds v2;
-    /// legacy v1 "bias" (residual-only QPair knots) is read as
-    /// A = stored a, B = stored b - r on load by the caller.
-    struct BiasKnot { double fraction; double a; double b; };
+    /// Bias knots v3: (offsetReal, A+, A-, B) quadruples; the correction
+    /// at DAC fraction f selects A+ or A- by the sign of (ped - zeroCode)
+    /// (asymmetric gain-at-bias) and is A*ped + B replacing the affine
+    /// result (see setBiasCalibrationTable). Version key "bias3" holds
+    /// v3; v2 "bias2" (symmetric A) is read with A- = A+ for backward
+    /// compatibility; legacy v1 residual knots are superseded.
+    struct BiasKnot { double fraction; double a; double aNeg; double b; double zero; };
     QVector<BiasKnot> biasCalibrationFor(const QString &key, int channel, int gainId) const;
     void setBiasCalibrationFor(const QString &key, int channel, int gainId,
                                const QVector<BiasKnot> &knots);

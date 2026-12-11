@@ -58,7 +58,12 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
     // neighbours at 1.7/0.7 divs. Wider ranges additionally measure at
     // the smaller anchors when inside the deflection window.
     const std::vector<double> &uiSteps = settings->scope.gainSteps;
+    // Signed covering set: positives then negatives. A positive nominal
+    // voltage at positive DAC bias would rail the ADC, so each sign is
+    // measured only on the bias half where it stays in range (see
+    // buildQueue): sign-split gain-at-bias fits need both signs.
     for (double step : uiSteps) coveringVoltages.append(kFullScaleFraction * 4.0 * step);
+    for (double step : uiSteps) coveringVoltages.append(-kFullScaleFraction * 4.0 * step);
     const int nG = (int)gainSteps.size();
     zeroPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
     zeroRefPed = QVector<QVector<double>>(channels, QVector<double>(nG, std::nan("")));
@@ -87,6 +92,8 @@ CalibrationDialog::CalibrationDialog(HantekDsoControl *dsoControl, DsoSettings *
             biasDraft[ch][g] = biasTable[ch][g];
         }
     table = QVector<QVector<QPair<double, double>>>(channels, QVector<QPair<double, double>>(nG, qMakePair(1.0, 0.0)));
+    centredPos = QVector<QVector<double>>(channels, QVector<double>(nG, 1.0));
+    centredNeg = centredPos;
     extrapolated = QVector<QVector<bool>>(channels, QVector<bool>(nG, false));
     for (int ch = 0; ch < channels; ++ch)
         for (int g = 0; g < nG; ++g)
@@ -306,7 +313,15 @@ void CalibrationDialog::buildQueue() {
                 for (int g = 0; g < nG && g < (int)uiSteps.size(); ++g) {
                     const double divs = std::abs(effV) / uiSteps[g];
                     if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
-                    for (int d : kBiasProbeDivs) queue.append({g, v, false, d, voltSlot});
+                    // ADC window vs bias: a positive voltage fits only
+                    // at non-positive bias (the DAC shifts the window
+                    // up, the signal would rail); negative mirrors.
+                    // The 0-div knot always measures both signs.
+                    for (int d : kBiasProbeDivs) {
+                        const double totalDiv = (v >= 0.0 ? divs : -divs) + d;
+                        if (std::abs(totalDiv) > kMaxDeflectionDiv) continue;
+                        queue.append({g, v, false, d, voltSlot});
+                    }
                 }
             }
         } else { // GroundedRef and Grounded share the same queue shape
@@ -445,7 +460,8 @@ void CalibrationDialog::presentGroup() {
                    "Enter the exact voltage below, then press OK once: the scope sweeps "
                    "the ranges this voltage fits at DC bias -3..+3 div (the 0-div "
                    "knot there is also the centred gain point), with no further "
-                   "prompts, then asks for the next voltage. Skip a voltage to omit "
+                   "prompts, then asks for the next voltage. Each sign is swept only "
+                   "on the bias half where it stays in range. Skip a voltage to omit "
                    "it. Do not touch the inputs while a sweep runs; close to abort.")
                     .arg(formatVolts(point.targetV)));
             voltageEdit->setValue(point.targetV);
@@ -660,7 +676,7 @@ void CalibrationDialog::installBiasTable() {
         std::vector<std::vector<Dso::ControlSettings::BiasKnot>> row;
         for (int g = 0; g < (int)gainSteps.size(); ++g) {
             std::vector<Dso::ControlSettings::BiasKnot> knots;
-            for (const auto &k : biasDraft[ch][g]) knots.push_back({k.fraction, k.a, k.b});
+            for (const auto &k : biasDraft[ch][g]) knots.push_back({k.fraction, k.a, k.aNeg, k.b, k.zero});
             row.push_back(std::move(knots));
         }
         t.push_back(row);
@@ -675,6 +691,27 @@ void CalibrationDialog::persistBiasTable() {
         for (int g = 0; g < (int)gainSteps.size(); ++g)
             settings->setBiasCalibrationFor(unitKey, ch, g, biasDraft[ch][g]);
 }
+
+namespace {
+/// Grounded-anchored least-squares slope over the voltage points at
+/// one (channel, range, bias knot) whose entered target has the
+/// requested sign (sign > 0: positive targets only, < 0: negative
+/// only, == 0: any). Points are (dm = mPed - zAnchor, dIdeal).
+/// Returns false when no usable point exists.
+bool anchoredSlope(const QVector<QPair<double, double>> &points, int sign, double &aOut) {
+    double sxy = 0.0, sxx = 0.0;
+    for (const auto &pt : points) {
+        if (sign > 0 && pt.second <= 0.0) continue;
+        if (sign < 0 && pt.second >= 0.0) continue;
+        if (std::abs(pt.first) < 1.0) continue;
+        sxy += pt.first * pt.second;
+        sxx += pt.first * pt.first;
+    }
+    if (sxx <= 0.0) return false;
+    aOut = sxy / sxx;
+    return aOut > 0.5 && aOut < 2.0;
+}
+} // namespace
 
 QString CalibrationDialog::solveUnified() {
     // One dataset, three outputs:
@@ -718,24 +755,31 @@ QString CalibrationDialog::solveUnified() {
             if (std::isnan(zPedFin) || std::isnan(off0) || std::isnan(zAnchor)) continue;
             const double zIdeal0 = off0 * 255.0;
             double a = table[ch][g].first;
-            // Anchored LS slope over all voltages at the 0-div knot.
-            double sxy = 0.0, sxx = 0.0;
+            // Anchored LS slope over all voltages at the 0-div knot,
+            // split by sign of deflection (asymmetric centred gain):
+            // positive targets fit A+, negative fit A-; a side without
+            // points falls back to the symmetric slope, then to stored.
+            QVector<QPair<double, double>> pts;
             for (int k = 0; k < nV; ++k) {
                 const double tgt = (k < (int)biasVoltTargets.size()) ? biasVoltTargets[k] : std::nan("");
                 if (std::isnan(tgt)) continue;
                 const double mPed = biasVoltPed[ch][g][zeroSlot][k];
                 if (std::isnan(mPed)) continue;
-                const double dm = mPed - zAnchor;
-                const double dIdeal = tgt / gainSteps[g] * 255.0;
-                if (std::abs(dm) < 1.0) continue;
-                sxy += dm * dIdeal;
-                sxx += dm * dm;
+                pts.append(qMakePair(mPed - zAnchor, tgt / gainSteps[g] * 255.0));
             }
-            if (sxx > 0.0) {
-                const double aFit = sxy / sxx;
-                if (aFit > 0.5 && aFit < 2.0) { a = aFit; hasGain[g] = true; }
+            double aPos = std::nan(""), aNeg = std::nan(""), aSym = std::nan("");
+            anchoredSlope(pts, +1, aPos);
+            anchoredSlope(pts, -1, aNeg);
+            anchoredSlope(pts, 0, aSym);
+            if (std::isnan(aSym) && !std::isnan(aPos)) aSym = aPos;
+            if (std::isnan(aSym) && !std::isnan(aNeg)) aSym = aNeg;
+            if (!std::isnan(aSym)) hasGain[g] = true;
+            if (!std::isnan(aPos) || !std::isnan(aNeg)) {
+                a = std::isnan(aSym) ? table[ch][g].first : aSym;
             }
             table[ch][g] = qMakePair(a, zIdeal0 - a * zPedFin);
+            centredPos[ch][g] = std::isnan(aPos) ? a : aPos;
+            centredNeg[ch][g] = std::isnan(aNeg) ? a : aNeg;
         }
         int nextMeasured = -1;
         for (int g = (int)gainSteps.size() - 1; g >= 0; --g) {
@@ -763,38 +807,52 @@ QString CalibrationDialog::solveUnified() {
                     const double off = biasProbeOffsetReal[ch][g][s];
                     if (std::isnan(zPed) || std::isnan(off)) { complete = false; break; }
                     const double zIdeal = off * 255.0;
-                    double aK = a0, bK = b0;
-                    if (s != zeroSlot) {
+                    double aK = a0, aKn = a0, bK = b0;
+                    const double zeroCode = zPed; // final grounded centre: render-zero pivot
+                    if (s == zeroSlot) {
+                        // 0-div knot: sign-split centred gains, pivoting
+                        // on the final grounded centre.
+                        aK = centredPos[ch][g];
+                        aKn = centredNeg[ch][g];
+                        bK = zIdeal - aK * zPed;
+                    } else {
                         // Slope anchored on this knot's grounded
                         // REFERENCE centre (stage 1); B(f) below anchors
-                        // on its final grounded centre (stage 3).
+                        // on its final grounded centre (stage 3). Each
+                        // sign fits only the voltages measured on its
+                        // side of the ADC window at this bias (positive
+                        // voltages only at non-positive bias and vice
+                        // versa); a missing side falls back to the
+                        // symmetric slope of this knot, then to a0.
                         const double zRef = biasRefPed[ch][g][s];
                         const double zAnchorKnot = std::isnan(zRef) ? zPed : zRef;
-                        double sxy = 0.0, sxx = 0.0;
+                        QVector<QPair<double, double>> pts;
                         for (int k = 0; k < nV; ++k) {
                             const double tgt = (k < (int)biasVoltTargets.size()) ? biasVoltTargets[k] : std::nan("");
                             if (std::isnan(tgt)) continue;
                             const double mPed = biasVoltPed[ch][g][s][k];
                             if (std::isnan(mPed)) continue;
-                            const double dm = mPed - zAnchorKnot;
-                            if (std::abs(dm) < 1.0) continue;
-                            sxy += dm * (tgt / gainSteps[g] * 255.0);
-                            sxx += dm * dm;
+                            pts.append(qMakePair(mPed - zAnchorKnot, tgt / gainSteps[g] * 255.0));
                         }
-                        if (sxx > 0.0) {
-                            const double aFit = sxy / sxx;
-                            if (aFit < 0.5 || aFit > 2.0) { complete = false; break; }
-                            aK = aFit;
-                            bK = zIdeal - aFit * zPed;
-                            maxGainDev = std::max(maxGainDev, std::abs(aFit - a0));
+                        double aPos = std::nan(""), aNeg = std::nan(""), aSym = std::nan("");
+                        anchoredSlope(pts, +1, aPos);
+                        anchoredSlope(pts, -1, aNeg);
+                        anchoredSlope(pts, 0, aSym);
+                        if (std::isnan(aSym) && !std::isnan(aPos)) aSym = aPos;
+                        if (std::isnan(aSym) && !std::isnan(aNeg)) aSym = aNeg;
+                        if (!std::isnan(aSym) || !std::isnan(aPos) || !std::isnan(aNeg)) {
+                            aK = std::isnan(aPos) ? (std::isnan(aSym) ? a0 : aSym) : aPos;
+                            aKn = std::isnan(aNeg) ? (std::isnan(aSym) ? a0 : aSym) : aNeg;
+                            bK = zIdeal - aK * zPed;
+                            maxGainDev = std::max({maxGainDev, std::abs(aK - a0), std::abs(aKn - a0)});
                         } else {
                             // No usable voltage at this knot: offset-only
                             // knot (gain unchanged, zero re-anchored).
-                            aK = a0;
+                            aK = a0; aKn = a0;
                             bK = zIdeal - a0 * zPed;
                         }
                     }
-                    knots.append({off, aK, bK});
+                    knots.append({off, aK, aKn, bK, zeroCode});
                 }
             }
             if (complete && (int)knots.size() == nSlots) {

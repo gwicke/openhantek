@@ -71,8 +71,8 @@ class CalibrationDialog : public QDialog {
         int gainId = 0;
         double targetV = 0.0; ///< nominal volts; 0 = grounded zero point
         bool zero = true;
-        int biasDivs = 0; ///< Unified/Bias only: DC bias in divs for this point
-        int voltSlot = -1; ///< Unified/Bias only: covering-voltage slot, -1 = grounded
+        int biasDivs = 0; ///< Unified only: DC bias in divs for this point
+        int voltSlot = -1; ///< Unified only: covering-voltage slot (signed set), -1 = grounded
     };
 
     enum class State { Idle, AwaitingOk, Measuring };
@@ -154,6 +154,14 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
     QVector<int> currentGainIds;                     ///< per-channel range snapshot for the point-gain section
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
+    /// Centred sign-split gains from the current unified solve
+    /// ([ch][gainId]); the symmetric centred `a` above is the fallback
+    /// actually applied at DAC centre (0-div knot is pinned to it in
+    /// bias knots too, so the split applies only off-centre... no:
+    /// conversion uses the knot's A+/A- also at the 0-div knot, which
+    /// solveUnified pins to these values).
+    QVector<QVector<double>> centredPos;
+    QVector<QVector<double>> centredNeg;
     /// Bias section: grounded ped centre [ch][gainId][biasSlot], and
     /// the offsetReal snapshot that produced it. Slots index kBiasDivs.
     QVector<QVector<QVector<double>>> biasProbePed;
