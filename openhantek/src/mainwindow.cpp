@@ -205,10 +205,11 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
         dsoControl->setGain(channel, mSettings->scope.gain(channel) * DIVS_VOLTAGE);
     });
     connect(voltageDock, &VoltageDock::gainChanged, dsoWidget, &DsoWidget::updateVoltageGain);
-    connect(dsoWidget, &DsoWidget::offsetChanged, [this, dsoControl, spec](ChannelID channel) {
+    connect(dsoWidget, &DsoWidget::offsetChanged, [this](ChannelID channel) {
+        (void)channel;
+        // Display-only: GraphGenerator shifts the trace by this offset.
+        // It must not write the analog offset DAC (see applySettingsToDevice).
         requestReprocess();
-        if (channel >= spec->channels) return;
-        dsoControl->setOffset(channel, (mSettings->scope.voltage[channel].offset / DIVS_VOLTAGE) + 0.5);
     });
     connect(dsoWidget, &DsoWidget::triggerPositionChanged, this, [this](double) { requestReprocess(); });
 
@@ -308,7 +309,7 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
         for (unsigned ch = 0; ch < spec->channels; ++ch) {
             dsoControl->setCoupling(ch, mSettings->scope.coupling(ch, spec));
             dsoControl->setGain(ch, mSettings->scope.gain(ch) * DIVS_VOLTAGE);
-            dsoControl->setOffset(ch, (mSettings->scope.voltage[ch].offset / DIVS_VOLTAGE) + 0.5);
+            dsoControl->setOffset(ch, 0.5);
             dsoControl->setTriggerLevel(ch, mSettings->scope.voltage[ch].trigger);
             dsoControl->setChannelUsed(ch, mSettings->scope.anyUsed(ch) | mSettings->scope.voltage[ch].used);
         }

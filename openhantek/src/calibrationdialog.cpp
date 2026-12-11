@@ -546,7 +546,7 @@ void CalibrationDialog::restorePreviousMode() {
             for (unsigned ch = 0; ch < spec->channels; ++ch) {
                 dsoControl->setCoupling(ch, scope.coupling(ch, spec));
                 dsoControl->setGain(ch, scope.gain(ch) * DIVS_VOLTAGE);
-                dsoControl->setOffset(ch, (scope.voltage[ch].offset / DIVS_VOLTAGE) + 0.5);
+                dsoControl->setOffset(ch, 0.5);
                 dsoControl->setTriggerLevel(ch, scope.voltage[ch].trigger);
                 dsoControl->setChannelUsed(ch, scope.voltage[ch].used);
             }

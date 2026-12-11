@@ -55,7 +55,11 @@ void applySettingsToDevice(HantekDsoControl *dsoControl, DsoSettingsScope *scope
     for (ChannelID channel = 0; channel < spec->channels; ++channel) {
         dsoControl->setCoupling(channel, scope->coupling(channel, spec));
         dsoControl->setGain(channel, scope->gain(channel) * DIVS_VOLTAGE);
-        dsoControl->setOffset(channel, (scope->voltage[channel].offset / DIVS_VOLTAGE) + 0.5);
+        // Hardware offset DAC stays centred. The GUI vertical position
+        // (scope.voltage[].offset, divs) is display-only (GraphGenerator);
+        // coupling it to the DAC made readings depend on knob position
+        // because the DAC is not transparent (~2 codes on the 2150).
+        dsoControl->setOffset(channel, 0.5);
         dsoControl->setTriggerLevel(channel, scope->voltage[channel].trigger);
         dsoControl->setChannelUsed(channel, mathUsed | scope->anyUsed(channel));
     }
