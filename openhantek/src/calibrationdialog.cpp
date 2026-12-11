@@ -32,13 +32,13 @@ constexpr int kFrames = 32;
 /// (half-screen = 4 divs).
 constexpr double kMinDeflectionDiv = 0.5;
 constexpr double kMaxDeflectionDiv = 3.5;
-/// Stricter rail margin for signal+bias combined deflection in the
-/// unified pass: a nominal point whose (deflection + bias) reaches
-/// past 3.0 div sits within a div of the ADC rail, where the
-/// pedestal clamp / 0xFF pass-through distort codes and the centre
-/// estimate becomes unreliable. Applied identically in buildQueue
-/// and in the entered-value pruning.
-constexpr double kMaxTotalDeflectionDiv = 3.0;
+/// Rail margin in the unified pass. A nominal point is queued only
+/// when signal and bias do not push the same way: positive voltages
+/// at bias <= 0, negative at bias >= 0 (0-div knot measures both).
+/// Same-sign combinations move toward the ADC rail / pedestal-clamp
+/// region and their centre estimates are unreliable, however small
+/// the total deflection. Applied identically in buildQueue and in
+/// the entered-value pruning.
 /// Covering voltages sit just below the full scale of the first range
 /// they calibrate: this fraction of that range's 4-div half-screen span.
 constexpr double kFullScaleFraction = 0.85;
@@ -324,10 +324,9 @@ void CalibrationDialog::buildQueue() {
                     // up, the signal would rail); negative mirrors.
                     // The 0-div knot always measures both signs.
                     for (int d : kBiasProbeDivs) {
-                        const double totalDiv = (v >= 0.0 ? divs : -divs) + d;
-                        // The total rule only restricts off-centre knots;
-                        // at 0 div the plain deflection window governs.
-                        if (d != 0 && std::abs(totalDiv) > kMaxTotalDeflectionDiv) continue;
+                        // Sign rule: signal and bias must not push the
+                        // same way (0-div knot measures both signs).
+                        if ((v > 0.0 && d > 0) || (v < 0.0 && d < 0)) continue;
                         queue.append({g, v, false, d, voltSlot});
                     }
                 }
@@ -572,12 +571,11 @@ void CalibrationDialog::onStepOk() {
                 const double step = q.gainId < (int)uiSteps.size() ? uiSteps[q.gainId] : gainSteps[q.gainId];
                 const double divs = std::abs(v) / step;
                 if (divs < kMinDeflectionDiv || divs > kMaxDeflectionDiv) continue;
-                // Unified bias points: same signal+bias total rule as
-                // buildQueue, re-evaluated against the entered value.
-                if (phase == Phase::Unified && q.biasDivs != 0) {
-                    const double totalDiv = (v >= 0.0 ? divs : -divs) + q.biasDivs;
-                    if (std::abs(totalDiv) > kMaxTotalDeflectionDiv) continue;
-                }
+                // Unified bias points: same sign rule as buildQueue,
+                // re-evaluated against the entered value.
+                if (phase == Phase::Unified &&
+                    ((v > 0.0 && q.biasDivs > 0) || (v < 0.0 && q.biasDivs < 0)))
+                    continue;
             }
             kept.append(q);
         }
