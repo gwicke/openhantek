@@ -314,13 +314,13 @@ class HantekDsoControl : public QObject {
     /// triggering at the most sensitive gain, collects raw frames, emits
     /// calibrationProgress() per frame and calibrationFinished() at the end.
     /// Nothing is written to the device yet.
-    void startCalibration(int frames = 16);
+    void startCalibration(int frames = 32);
     /// Measure median raw codes at the current configuration (per-range
     /// calibration §9). Emits calibrationProgress per frame (candidate
     /// field is the legacy shared-byte estimate, ignored by the §9 flow)
     /// and calibrationFinished with the centres. Restores record length
     /// and trigger mode like startCalibration().
-    void measureCalibrationPoint(int frames = 16);
+    void measureCalibrationPoint(int frames = 32);
     /// Install/replace the per-(channel,gainId) affine correction table.
     void setGainCalibrationTable(const std::vector<std::vector<QPair<double, double>>> &table);
     /// Install/replace the bias-residual knot table:

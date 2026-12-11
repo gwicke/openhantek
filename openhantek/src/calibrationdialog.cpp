@@ -23,11 +23,10 @@
 #include <QDebug>
 
 namespace {
-/// Frames pooled per point. 48 frames ≈ 8x the samples of the old 16:
-/// frame time at the smallest record is sub-second, so this costs a
-/// few seconds per point and buys sqrt(3) on top of the robust
-/// estimator, plus a meaningful standard-error estimate.
-constexpr int kFrames = 48;
+/// Frames pooled per point. 32 frames: with the robust estimator the
+/// standard error of a centre is ~0.01-0.02 codes, and the longer
+/// unified pass (hundreds of points) keeps total run time sane.
+constexpr int kFrames = 32;
 /// A range "supports" a voltage when the deflection is between these
 /// bounds (divisions): enough signal to fit gain, not on the rails
 /// (half-screen = 4 divs).
