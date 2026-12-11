@@ -145,8 +145,10 @@ Dso::ErrorCode HantekDsoControl::retrieveChannelLevelData() {
            sizeof(OffsetsPerGainStep) * specification->channels);
 
     // Diagnostic: per-(channel,gain) DAC span (start..end, big-endian per
-    // setOffset) and its width in volts at that range. This bounds how
-    // far a range can be biased: span(fraction) * gainStep (V/screen).
+    // setOffset). setOffset maps fraction 0..1 across this span and
+    // conversion subtracts offsetReal (the fraction), so one full
+    // fraction travel corresponds nominally to one screen height at
+    // this gain: bias from centre is +-0.5 * gainSteps (V/screen).
     for (unsigned ch = 0; ch < specification->channels; ++ch) {
         for (size_t g = 0; g < specification->gain.size(); ++g) {
             const Offset &lim = controlsettings.offsetLimit[ch].step[g];
@@ -154,12 +156,10 @@ Dso::ErrorCode HantekDsoControl::retrieveChannelLevelData() {
                                      *((unsigned char *)&(lim.start) + 1);
             const unsigned maximum = ((unsigned short)*((unsigned char *)&(lim.end)) << 8) +
                                      *((unsigned char *)&(lim.end) + 1);
-            const double spanV =
-                specification->gain[g].gainSteps * (double)(maximum - minimum) / 65535.0;
-            qDebug("offsetLimit ch%u g%zu range 0x%04x..0x%04x span %u (%.4f V/screen-height, "
-                   "%.3f V/div at FS/2)",
-                   ch, g, minimum, maximum, maximum - minimum,
-                   spanV, specification->gain[g].gainSteps);
+            const double gs = specification->gain[g].gainSteps; // V per screen height
+            qDebug("offsetLimit ch%u g%zu range 0x%04x..0x%04x span %u (bias from centre "
+                   "+-%.3f V, %.1f div)",
+                   ch, g, minimum, maximum, maximum - minimum, gs / 2.0, 4.0);
         }
     }
 
