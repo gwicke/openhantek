@@ -61,8 +61,8 @@ void applySettingsToDevice(HantekDsoControl *dsoControl, DsoSettingsScope *scope
         // (scope.voltage[].offset, divs) is display-only (GraphGenerator);
         // coupling it to the DAC made readings depend on knob position
         // because the DAC is not transparent (~2 codes on the 2150).
-        // dcBiasDivs is clamped to +-4 div (fraction 0..1 of the DAC span).
-        const double biasDivs = std::clamp(scope->voltage[channel].dcBiasDivs, -4.0, 4.0);
+        // dcBiasDivs is clamped to +-3 div (the +-4 div DAC extremes are unreliable).
+        const double biasDivs = std::clamp(scope->voltage[channel].dcBiasDivs, -3.0, 3.0);
         dsoControl->setOffset(channel, 0.5 + biasDivs / DIVS_VOLTAGE);
         dsoControl->setTriggerLevel(channel, scope->voltage[channel].trigger);
         dsoControl->setChannelUsed(channel, mathUsed | scope->anyUsed(channel));

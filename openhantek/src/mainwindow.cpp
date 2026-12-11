@@ -325,7 +325,7 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
         for (unsigned ch = 0; ch < spec->channels; ++ch) {
             dsoControl->setCoupling(ch, mSettings->scope.coupling(ch, spec));
             dsoControl->setGain(ch, mSettings->scope.gain(ch) * DIVS_VOLTAGE);
-            dsoControl->setOffset(ch, 0.5 + std::clamp(mSettings->scope.voltage[ch].dcBiasDivs, -4.0, 4.0) / DIVS_VOLTAGE);
+            dsoControl->setOffset(ch, 0.5 + std::clamp(mSettings->scope.voltage[ch].dcBiasDivs, -3.0, 3.0) / DIVS_VOLTAGE);
             dsoControl->setTriggerLevel(ch, mSettings->scope.voltage[ch].trigger);
             dsoControl->setChannelUsed(ch, mSettings->scope.anyUsed(ch) | mSettings->scope.voltage[ch].used);
         }

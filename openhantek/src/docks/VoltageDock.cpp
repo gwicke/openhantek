@@ -52,7 +52,9 @@ VoltageDock::VoltageDock(DsoSettingsScope *scope, const Dso::ControlSpecificatio
         b.gainComboBox=(new QComboBox());
         b.invertCheckBox=(new QCheckBox(tr("Invert")));
         b.dcBiasComboBox = new QComboBox();
-        b.dcBiasLabel = new QLabel(tr("DC bias"));
+        b.dcBiasComboBox->setToolTip(tr("DC bias: shifts the analog input window "
+            "by this amount (in volts at the current range). \u00b10 div is the "
+            "centred DAC; larger magnitudes are unreliable near the DAC extremes."));
         b.usedCheckBox=(new QCheckBox(scope->voltage[channel].name));
 
         channelBlocks.push_back(std::move(b));
@@ -67,11 +69,9 @@ VoltageDock::VoltageDock(DsoSettingsScope *scope, const Dso::ControlSpecificatio
         dockLayout->addWidget(b.usedCheckBox, (int)channel * 4, 0);
         dockLayout->addWidget(b.gainComboBox, (int)channel * 4, 1);
         dockLayout->addWidget(b.miscComboBox, (int)channel * 4 + 1, 1);
-        dockLayout->addWidget(b.invertCheckBox, (int)channel * 4 + 2, 1);
-        if (channel < spec->channels) {
-            dockLayout->addWidget(b.dcBiasLabel, (int)channel * 4 + 3, 0);
-            dockLayout->addWidget(b.dcBiasComboBox, (int)channel * 4 + 3, 1);
-        }
+        if (channel < spec->channels)
+            dockLayout->addWidget(b.dcBiasComboBox, (int)channel * 4 + 2, 1);
+        dockLayout->addWidget(b.invertCheckBox, (int)channel * 4 + 3, 1);
 
         if (channel < spec->channels)
             setCoupling(channel, scope->voltage[channel].couplingOrMathIndex);
@@ -145,30 +145,43 @@ void VoltageDock::setMode(unsigned mathModeIndex) {
 
 void VoltageDock::setDcBias(ChannelID channel, double dcBiasDivs) {
     if (channel >= spec->channels) return;
-    scope->voltage[channel].dcBiasDivs = std::clamp(dcBiasDivs, -DIVS_VOLTAGE / 2.0, DIVS_VOLTAGE / 2.0);
+    scope->voltage[channel].dcBiasDivs = std::clamp(dcBiasDivs, -3.0, 3.0);
     refreshDcBiasComboBox(channel);
 }
 
 void VoltageDock::refreshDcBiasComboBox(ChannelID channel) {
-    // Entries: bias in whole divs from centre, -4..+4, labelled in
-    // volts at the channel's current gain. A dropdown (not a spinbox):
-    // SiSpinBox is built for strictly positive exponential values and
-    // cannot step through zero or negatives. Finer bias than 1 div is
-    // not useful at GUI level; calibration (Proposal B) handles the
-    // sub-div residual.
+    // Entries: bias in whole divs from centre, -3..+3, labelled in
+    // volts at the channel's current gain. The +-4 div extremes are
+    // dropped: the offset DAC centre sits too close to the rails there
+    // for reliable measurement. The 0 entry reads just "Bias" (the
+    // tooltip carries the explanation). Formatting is consistent
+    // within one combo: a single unit (mV below 1 V full bias,
+    // otherwise V) chosen from the largest entry, values as plain
+    // numbers without trailing zeros -- valueToString(..., 0) both
+    // rounds 1.5 V to "2 V" and switches units mid-list.
+    // A dropdown (not a spinbox): SiSpinBox is built for strictly
+    // positive exponential values and cannot step through zero or
+    // negatives. Finer bias than 1 div is not useful at GUI level;
+    // calibration handles the sub-div residual.
     if (channel >= spec->channels) return;
     const double gain = scope->gain(channel); // V/div
     QComboBox *comboBox = channelBlocks[channel].dcBiasComboBox;
     const QSignalBlocker blocker(comboBox);
     comboBox->clear();
-    const int halfDivs = (int)(DIVS_VOLTAGE / 2.0);
-    for (int divs = -halfDivs; divs <= halfDivs; ++divs)
-        comboBox->addItem(tr("%1").arg(valueToString(divs * gain, UNIT_VOLTS, 0)), divs);
+    const int halfDivs = 3;
+    const double maxAbs = halfDivs * gain; // largest bias magnitude, V
+    const double scale = (maxAbs < 1.0) ? 1e3 : 1.0;
+    const QString unit = (scale == 1e3) ? tr("mV") : tr("V");
+    for (int divs = -halfDivs; divs <= halfDivs; ++divs) {
+        const QString label = (divs == 0)
+            ? tr("Bias")
+            : QStringLiteral("%1 %2").arg(QString::number(divs * gain * scale, 'g', 6), unit);
+        comboBox->addItem(label, divs);
+    }
     const int index = comboBox->findData((int)std::lround(
-        std::clamp(scope->voltage[channel].dcBiasDivs, -DIVS_VOLTAGE / 2.0, DIVS_VOLTAGE / 2.0)));
+        std::clamp(scope->voltage[channel].dcBiasDivs, -3.0, 3.0)));
     comboBox->setCurrentIndex(index < 0 ? halfDivs : index);
 }
-
 void VoltageDock::setUsed(ChannelID channel, bool used) {
     if (channel >= scope->voltage.size()) return;
     QSignalBlocker blocker(channelBlocks[channel].usedCheckBox);

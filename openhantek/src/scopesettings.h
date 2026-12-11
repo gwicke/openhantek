@@ -67,7 +67,7 @@ struct DsoSettingsScopeSpectrum : public DsoSettingsScopeChannel {
 /// TODO Use ControlSettingsVoltage
 struct DsoSettingsScopeVoltage : public DsoSettingsScopeChannel {
     double offset = 0.0;              ///< Vertical offset in divs (display-only)
-    double dcBiasDivs = 0.0;          ///< Analog offset-DAC bias in divs from centre (-4..4); 0 = DAC centred
+    double dcBiasDivs = 0.0;          ///< Analog offset-DAC bias in divs from centre (-3..3); 0 = DAC centred
     double trigger = 0.0;             ///< Trigger level in V
     unsigned gainStepIndex = 6;       ///< The vertical resolution in V/div (default = 1.0)
     unsigned couplingOrMathIndex = 0; ///< Different index: coupling for real- and mode for math-channels

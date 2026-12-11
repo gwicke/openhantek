@@ -37,7 +37,7 @@ class VoltageDock : public QDockWidget {
     /// \param gain The gain in volts.
     void setGain(ChannelID channel, unsigned gainStepIndex);
 
-    /// \brief Sets the DC bias for a channel (divs from centre, -4..4).
+    /// \brief Sets the DC bias for a channel (divs from centre, -3..3).
     /// \param channel The channel, whose bias should be set.
     /// \param dcBiasDivs The bias in divs.
     void setDcBias(ChannelID channel, double dcBiasDivs);
@@ -62,12 +62,11 @@ class VoltageDock : public QDockWidget {
         QComboBox * gainComboBox;   ///< Select the vertical gain for the channels
         QComboBox * miscComboBox;   ///< Select coupling for real and mode for math channels
         QCheckBox * invertCheckBox; ///< Select if the channels should be displayed inverted
-        QComboBox * dcBiasComboBox; ///< DC bias in whole divs (volts at current range), -4..+4 (real channels only)
-        QLabel * dcBiasLabel;       ///< "DC bias" label (real channels only)
+        QComboBox * dcBiasComboBox; ///< DC bias in whole divs (volts at current range), -3..+3 (real channels only)
     };
 
     /// \brief Rebuild a channel's DC-bias dropdown labels for its current
-    /// gain (whole divs -4..+4 in volts; stored divs are preserved).
+    /// gain (whole divs -3..+3 in volts; stored divs are preserved).
     void refreshDcBiasComboBox(ChannelID channel);
 
     std::vector<ChannelBlock> channelBlocks;

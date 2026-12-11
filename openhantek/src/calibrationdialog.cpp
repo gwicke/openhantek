@@ -682,7 +682,7 @@ void CalibrationDialog::restorePreviousMode() {
             for (unsigned ch = 0; ch < spec->channels; ++ch) {
                 dsoControl->setCoupling(ch, scope.coupling(ch, spec));
                 dsoControl->setGain(ch, scope.gain(ch) * DIVS_VOLTAGE);
-                dsoControl->setOffset(ch, 0.5 + std::clamp(scope.voltage[ch].dcBiasDivs, -4.0, 4.0) / DIVS_VOLTAGE);
+                dsoControl->setOffset(ch, 0.5 + std::clamp(scope.voltage[ch].dcBiasDivs, -3.0, 3.0) / DIVS_VOLTAGE);
                 dsoControl->setTriggerLevel(ch, scope.voltage[ch].trigger);
                 dsoControl->setChannelUsed(ch, scope.voltage[ch].used);
             }
@@ -872,7 +872,6 @@ QString CalibrationDialog::solveUnified() {
                 table[ch][g].first = aExtrap;
                 table[ch][g].second = off0 * 255.0 - aExtrap * zPed;
                 extrapolated[ch][g] = true;
-                qDebug("calib unified extrapolate ch %d g %d a %.4f from g %d", ch, g, aExtrap, nextMeasured);
             }
         }
         // ---- bias knots anchored on the centred affine ----
@@ -942,9 +941,6 @@ QString CalibrationDialog::solveUnified() {
                 std::sort(knots.begin(), knots.end(),
                           [](const DsoSettings::BiasKnot &x, const DsoSettings::BiasKnot &y) { return x.fraction < y.fraction; });
                 biasDraft[ch][g] = knots;
-                qDebug("calib unified bias knots ch %d g %d maxGainDev %.4f (a0 %.4f)", ch, g, maxGainDev, a0);
-            } else {
-                qDebug("calib unified bias knots ch %d g %d INCOMPLETE, keeping stored", ch, g);
             }
             lines.append(tr("CH%1 %2: a=%3 b=%4%5, bias %6, max|ΔA| %7")
                              .arg(ch + 1).arg(rangeLabel(g))
@@ -995,12 +991,9 @@ void CalibrationDialog::solvePointGain() {
         if (aOld == 0.0) continue;
         const double renderedNow = aOld * mPed + bOld; // where the centre reads today
         const double denom = renderedNow - zIdeal;
-        qDebug("calib pointgain ch %d g %d mPed %.3f tgt %.4f aOld %.4f bOld %.3f rendered %.3f ideal %.3f->%.3f",
-               ch, g, mPed, tgt, aOld, bOld, renderedNow, zIdeal, mIdeal);
         if (std::abs(denom) < 1.0) continue;
         const double aNew = aOld * (mIdeal - zIdeal) / denom;
         if (aNew < 0.5 || aNew > 2.0) continue;
-        qDebug("calib pointgain ch %d g %d aNew %.4f (was %.4f)", ch, g, aNew, aOld);
         const double zeroAnchor = (zIdeal - bOld) / aOld;
         table[ch][g] = qMakePair(aNew, zIdeal - aNew * zeroAnchor);
     }
@@ -1160,9 +1153,6 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
                         pointOffsetReal[ch][g] = offsets[ch];
                     }
                 }
-                qDebug("calib unified pt ch %d g %d biasDiv %+d %s offsetReal %.6f ped %.3f",
-                       ch, g, point.biasDivs, point.zero ? "grounded" : "nominal",
-                       offsets[ch], ped);
             }
         }
         else if (point.zero) {
@@ -1181,8 +1171,6 @@ void CalibrationDialog::onFinished(int, int, double centreCh1, double centreCh2,
             gainPtPed[ch][gc] = ped;
             gainPtTarget[ch][gc] = tgt;
             pointOffsetReal[ch][gc] = offsets[ch];
-            qDebug("calib pointgain store ch %d slot g %d ped %.3f tgt %.4f (nominal %.4f entered %.4f)",
-                   ch, gc, ped, tgt, point.targetV, tgt);
         }
         else { gainPtPed[ch][g] = ped; gainPtTarget[ch][g] = enteredVoltage[point.targetV]; }
     }
