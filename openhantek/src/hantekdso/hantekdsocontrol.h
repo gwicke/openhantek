@@ -323,6 +323,13 @@ class HantekDsoControl : public QObject {
     void measureCalibrationPoint(int frames = 16);
     /// Install/replace the per-(channel,gainId) affine correction table.
     void setGainCalibrationTable(const std::vector<std::vector<QPair<double, double>>> &table);
+    /// Install/replace the bias-residual knot table:
+    /// [channel][gainId] = sorted (offsetReal, residualCodes) pairs.
+    void setBiasCalibrationTable(
+        const std::vector<std::vector<std::vector<QPair<double, double>>>> &table);
+    const std::vector<std::vector<std::vector<QPair<double, double>>>> &getBiasCalibrationTable() const {
+        return controlsettings.biasCalibration;
+    }
     const std::vector<std::vector<QPair<double, double>>> &getGainCalibrationTable() const {
         return controlsettings.gainCalibration;
     }

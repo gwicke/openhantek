@@ -289,6 +289,20 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
         // before the first samples are processed.
         QMetaObject::invokeMethod(dsoControl, [dsoControl, table]() { dsoControl->setGainCalibrationTable(table); },
                                   Qt::QueuedConnection);
+        // Bias-residual knots (Proposal B), same queued pattern.
+        std::vector<std::vector<std::vector<QPair<double, double>>>> biasTable;
+        for (unsigned ch = 0; ch < spec->channels; ++ch) {
+            std::vector<std::vector<QPair<double, double>>> row;
+            for (size_t g = 0; g < spec->gain.size(); ++g) {
+                const QVector<QPair<double, double>> knots =
+                    mSettings->biasCalibrationFor(unitKey, (int)ch, (int)g);
+                row.emplace_back(knots.begin(), knots.end());
+            }
+            biasTable.push_back(row);
+        }
+        QMetaObject::invokeMethod(
+            dsoControl, [dsoControl, biasTable]() { dsoControl->setBiasCalibrationTable(biasTable); },
+            Qt::QueuedConnection);
     }
 
     // Calibration is only available on devices with a zero-offset byte (DSO-2150).

@@ -1,7 +1,7 @@
 # DC bias configuration and calibration — Hantek DSO-2150 USB
 
-Status: Proposal A (DC bias control) **implemented**; Proposal B
-(bias-residual calibration) not yet. Builds on `docs/calibration.md`
+Status: Proposal A (DC bias control) and Proposal B (bias-residual
+calibration) **implemented**. Builds on `docs/calibration.md`
 (§8: device pedestal byte, §9: per-(channel, range) host-side affine
 table) and on the GUI-position fix that made vertical position
 display-only and pinned the hardware offset DAC to its centre.
@@ -204,7 +204,7 @@ beyond the table lookup.
 4. **Calibration section 5**: sweep + solve + preview/save, following
    the existing section patterns (raw pedestal centres, absolute
    solve, return-to-list).
-5. **Docs**: update `docs/calibration.md` §9 cross-reference;
+5. **Docs**: update `docs/calibration.md` §9 cross-reference;  <!-- done in same commit series -->
    remove the connect-time `offsetLimit` diagnostic log once the
    bias feature ships (or keep behind the existing qDebug).
 

@@ -55,6 +55,9 @@ HantekDsoControl::HantekDsoControl(USBDevice *device)
     // Identity per-range correction until a unit's table is loaded (§9).
     controlsettings.gainCalibration.assign(
         specification->channels, std::vector<QPair<double, double>>(specification->gain.size(), qMakePair(1.0, 0.0)));
+    controlsettings.biasCalibration.assign(
+        specification->channels,
+        std::vector<std::vector<QPair<double, double>>>(specification->gain.size()));
 
     retrieveChannelLevelData();
     if (specification->supportsCalibration) retrieveCalibrationData();
@@ -423,6 +426,30 @@ void HantekDsoControl::setGainCalibrationTable(const std::vector<std::vector<QPa
     if (table.size() == specification->channels) controlsettings.gainCalibration = table;
 }
 
+void HantekDsoControl::setBiasCalibrationTable(
+    const std::vector<std::vector<std::vector<QPair<double, double>>>> &table) {
+    if (table.size() == specification->channels) controlsettings.biasCalibration = table;
+}
+
+namespace {
+/// Linear interpolation of bias-residual knots (sorted by offsetReal);
+/// clamps outside the tabulated range. Empty table = no correction.
+double biasResidualAt(const std::vector<QPair<double, double>> &knots, double offsetReal) {
+    if (knots.empty()) return 0.0;
+    if (offsetReal <= knots.front().first) return knots.front().second;
+    if (offsetReal >= knots.back().first) return knots.back().second;
+    for (size_t k = 1; k < knots.size(); ++k) {
+        if (offsetReal <= knots[k].first) {
+            const double f0 = knots[k - 1].first, r0 = knots[k - 1].second;
+            const double f1 = knots[k].first, r1 = knots[k].second;
+            if (f1 == f0) return r1;
+            return r0 + (r1 - r0) * (offsetReal - f0) / (f1 - f0);
+        }
+    }
+    return knots.back().second;
+}
+} // namespace
+
 void HantekDsoControl::calibrationFinish() {
     calibrationActive = false;
 
@@ -639,6 +666,11 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
                     gainID < controlsettings.gainCalibration[channel].size()) {
                     const auto &[a, b] = controlsettings.gainCalibration[channel][gainID];
                     dataBuf = a * dataBuf + b;
+                    // Bias-residual (Proposal B): DAC non-transparency,
+                    // relative to DAC centre; identity when unmeasured.
+                    if (channel < controlsettings.biasCalibration.size() &&
+                        gainID < controlsettings.biasCalibration[channel].size())
+                        dataBuf -= biasResidualAt(controlsettings.biasCalibration[channel][gainID], offset);
                 }
                 dataBuf -= shiftDataBuf;
                 result.data[channel][pos] = (dataBuf / limit - offset) * gainStep;

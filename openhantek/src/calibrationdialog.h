@@ -81,7 +81,7 @@ class CalibrationDialog : public QDialog {
     void onOffsetClicked();
     void onGainClicked();
     void onPointGainClicked();
-    void onBiasProbeClicked();
+    void onBiasClicked();
     void onRestoreClicked();
     void onStepOk();
     void onStepSkip();
@@ -96,7 +96,7 @@ class CalibrationDialog : public QDialog {
     };
 
     enum class State { Idle, AwaitingOk, Measuring };
-    enum class Phase { Reset, Offset, Gain, PointGain, BiasProbe };
+    enum class Phase { Reset, Offset, Gain, PointGain, Bias };
     /// Sub-stages of the gain section: reference zero, covering
     /// voltages, then zero again so b is anchored under the new a.
     enum class GainStage { ZeroRef, Voltages, ZeroAgain };
@@ -113,6 +113,11 @@ class CalibrationDialog : public QDialog {
     void hideSectionList();
     void restorePreviousMode();
     void persistTable(bool currentOnly = false);
+    void persistBiasTable();
+    void installBiasTable();
+    /// Solve bias knots from the probe measurements into biasDraft and
+    /// report per-(ch,g) max |residual| after correction.
+    QString solveBiasKnots();
     void solvePointGain();
     void solveFromPoints();
     void installTable();
@@ -137,7 +142,7 @@ class CalibrationDialog : public QDialog {
     QPushButton *offsetButton;
     QPushButton *gainButton;
     QPushButton *pointGainButton;
-    QPushButton *biasProbeButton;
+    QPushButton *biasButton;
     QPushButton *stepOkButton;
     QPushButton *stepSkipButton;
     QPushButton *restoreButton;
@@ -168,10 +173,13 @@ class CalibrationDialog : public QDialog {
     QVector<QVector<double>> pointOffsetReal;        ///< [ch][gainId] offsetReal captured at measure time
     QVector<int> currentGainIds;                     ///< per-channel range snapshot for the point-gain section
     QVector<QVector<QPair<double, double>>> table;   ///< [ch][gainId] (a,b)
-    /// Bias-probe only: grounded ped centre [ch][gainId][biasSlot], and
-    /// the offsetReal snapshot that produced it. Slots index kBiasProbeDivs.
+    /// Bias section: grounded ped centre [ch][gainId][biasSlot], and
+    /// the offsetReal snapshot that produced it. Slots index kBiasDivs.
     QVector<QVector<QVector<double>>> biasProbePed;
     QVector<QVector<QVector<double>>> biasProbeOffsetReal;
+    /// Bias knots: stored table [ch][gainId] and working draft.
+    QVector<QVector<QVector<QPair<double, double>>>> biasTable;
+    QVector<QVector<QVector<QPair<double, double>>>> biasDraft;
     QVector<QVector<bool>> extrapolated;             ///< [ch][gainId] gain inherited from next larger measured range
 
     int oldCal = 0;

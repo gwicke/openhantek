@@ -10,6 +10,8 @@
 
 #include "dsowidget.h"
 
+#include <algorithm>
+
 /// \brief Set the number of channels.
 /// \param channels The new channel count, that will be applied to lists.
 DsoSettings::DsoSettings(const Dso::ControlSpecification* deviceSpecification) {
@@ -343,5 +345,54 @@ void DsoSettings::setGainCalibrationFor(const QString &key, int channel, int gai
     store->setValue(base + "/a", a);
     store->setValue(base + "/b", b);
     store->setValue(base + "/date", QDateTime::currentDateTime().toString(Qt::ISODate));
+    store->sync();
+}
+
+QVector<QPair<double, double>> DsoSettings::biasCalibrationFor(const QString &key, int channel, int gainId) const {
+    QVector<QPair<double, double>> knots;
+    if (key.isEmpty()) return knots;
+    const QString base = QString("calibration/%1/bias/%2/%3").arg(key).arg(channel).arg(gainId);
+    const int count = store->value(base + "/count", 0).toInt();
+    for (int k = 0; k < count; ++k) {
+        const QString kb = base + QString("/k%1").arg(k);
+        if (!store->contains(kb + "/f") || !store->contains(kb + "/r")) continue;
+        knots.append(qMakePair(store->value(kb + "/f").toDouble(), store->value(kb + "/r").toDouble()));
+    }
+    std::sort(knots.begin(), knots.end(),
+              [](const QPair<double, double> &x, const QPair<double, double> &y) { return x.first < y.first; });
+    return knots;
+}
+
+void DsoSettings::setBiasCalibrationFor(const QString &key, int channel, int gainId,
+                                        const QVector<QPair<double, double>> &knotsIn) {
+    if (key.isEmpty()) return;
+    QVector<QPair<double, double>> knots = knotsIn;
+    std::sort(knots.begin(), knots.end(),
+              [](const QPair<double, double> &x, const QPair<double, double> &y) { return x.first < y.first; });
+    const QString base = QString("calibration/%1/bias/%2/%3").arg(key).arg(channel).arg(gainId);
+    // Drop stale knots from a previous longer table before writing.
+    const int oldCount = store->value(base + "/count", 0).toInt();
+    for (int k = oldCount - 1; k >= (int)knots.size(); --k) {
+        store->remove(base + QString("/k%1/f").arg(k));
+        store->remove(base + QString("/k%1/r").arg(k));
+    }
+    for (int k = 0; k < knots.size(); ++k) {
+        const QString kb = base + QString("/k%1").arg(k);
+        store->setValue(kb + "/f", knots[k].first);
+        store->setValue(kb + "/r", knots[k].second);
+    }
+    store->setValue(base + "/count", knots.size());
+    store->setValue(base + "/date", QDateTime::currentDateTime().toString(Qt::ISODate));
+    store->sync();
+}
+
+void DsoSettings::clearBiasCalibrationFor(const QString &key, int channel, int gainId) {
+    if (key.isEmpty()) return;
+    const QString base = QString("calibration/%1/bias/%2/%3").arg(key).arg(channel).arg(gainId);
+    store->remove(base + "/count");
+    store->remove(base + "/date");
+    // QSettings::remove on a group prefix removes the group on most
+    // backends; also clear the known knot keys defensively.
+    store->remove(base);
     store->sync();
 }

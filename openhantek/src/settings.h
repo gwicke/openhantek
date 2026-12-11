@@ -46,6 +46,18 @@ class DsoSettings {
     QPair<double, double> gainCalibrationFor(const QString &key, int channel, int gainId) const;
     void setGainCalibrationFor(const QString &key, int channel, int gainId, double a, double b);
 
+    /// Bias-residual correction knots (docs/dc_bias_conf_and_calibration.md
+    /// Proposal B): per (unit, channel, gainId) a list of
+    /// (offsetReal, residualCodes) pairs, sorted by offsetReal.
+    /// Empty when unset (identity correction). Residual is defined
+    /// relative to DAC centre (0 residual at the 0-div knot when
+    /// calibrated there).
+    QVector<QPair<double, double>> biasCalibrationFor(const QString &key, int channel, int gainId) const;
+    void setBiasCalibrationFor(const QString &key, int channel, int gainId,
+                               const QVector<QPair<double, double>> &knots);
+    /// Remove any stored bias knots for (unit, channel, gainId).
+    void clearBiasCalibrationFor(const QString &key, int channel, int gainId);
+
   private:
     std::unique_ptr<QSettings> store = std::unique_ptr<QSettings>(new QSettings);
 };
