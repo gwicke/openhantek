@@ -523,7 +523,9 @@ void CalibrationDialog::measureNextInGroup() {
     stepSkipButton->setEnabled(false);
     voltageEdit->hide();
     statusLabel->setText(phase == Phase::BiasProbe
-                             ? tr("Bias probe: %1, bias %+2 div…").arg(rangeLabel(point.gainId)).arg(point.biasDivs)
+                             ? tr("Bias probe: %1, bias %2 div…").arg(rangeLabel(point.gainId))
+                                   .arg(point.biasDivs >= 0 ? QStringLiteral("+") + QString::number(point.biasDivs)
+                                                            : QString::number(point.biasDivs))
                              : tr("Measuring %1…").arg(rangeLabel(point.gainId)));
     QMetaObject::invokeMethod(dsoControl, "measureCalibrationPoint", Qt::QueuedConnection, Q_ARG(int, kFrames));
 }
