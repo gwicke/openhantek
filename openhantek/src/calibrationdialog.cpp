@@ -602,14 +602,16 @@ void CalibrationDialog::persistTable(bool currentOnly) {
 }
 
 void CalibrationDialog::solvePointGain() {
-    // No offset measurement: keep the existing zero anchor fixed and
-    // scale a about it so the measured centre lands on the entered
-    // voltage. The anchor is the pedestal code currently rendering
-    // 0 V under the stored (aOld,bOld):
-    //   aOld*z0 + bOld = zIdeal  =>  z0 = (zIdeal-bOld)/aOld
+    // No offset measurement: rescale a about the existing zero, then
+    // rebase b onto the new a. The zero anchor is the pedestal code
+    // currently rendering 0 V under the stored (aOld,bOld):
+    //   aOld*zeroAnchor + bOld = zIdeal
+    //     => zeroAnchor = (zIdeal-bOld)/aOld
     // New gain makes the entered voltage read exactly:
     //   aNew = aOld * (mIdeal-zIdeal) / (aOld*mPed+bOld-zIdeal)
-    // bNew = zIdeal - aNew*z0  (same z0, so the zero does not move).
+    // Rebasing b under aNew about the same anchor:
+    //   bNew = zIdeal - aNew*zeroAnchor
+    // keeps the rendered zero bit-identical while b itself changes.
     // Ranges without a usable deflection keep their stored (a,b).
     for (int ch = 0; ch < channels; ++ch) {
         const int g = (ch < (int)currentGainIds.size()) ? currentGainIds[ch] : -1;
@@ -626,8 +628,8 @@ void CalibrationDialog::solvePointGain() {
         if (std::abs(denom) < 1.0) continue;
         const double aNew = aOld * (mIdeal - zIdeal) / denom;
         if (aNew < 0.5 || aNew > 2.0) continue;
-        const double z0 = (zIdeal - bOld) / aOld;
-        table[ch][g] = qMakePair(aNew, zIdeal - aNew * z0);
+        const double zeroAnchor = (zIdeal - bOld) / aOld;
+        table[ch][g] = qMakePair(aNew, zIdeal - aNew * zeroAnchor);
     }
 }
 
