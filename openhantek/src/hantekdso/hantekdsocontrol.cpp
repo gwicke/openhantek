@@ -1154,6 +1154,11 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
             ->setDiv(specification->fixedSampleRates[sampleId].id);
         controlsettings.samplerate.current = specification->fixedSampleRates[sampleId].samplerate;
 
+        // Report the exact resulting window, as the non-fixed path does via
+        // updateSamplerate(), so the dock scale follows the snapped rate.
+        if (!isRollMode())
+            emit recordTimeChanged((double)(getRecordLength() - controlsettings.swSampleMargin) /
+                                   controlsettings.samplerate.current);
         emit samplerateChanged(controlsettings.samplerate.current);
         return Dso::ErrorCode::NONE;
     }
