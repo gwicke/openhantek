@@ -15,7 +15,6 @@
 
 #include "scopesettings.h"
 #include "viewconstants.h"
-#include "sispinbox.h"
 #include "utils/printutils.h"
 
 template<typename... Args> struct SELECT {
@@ -28,30 +27,18 @@ template<typename... Args> struct SELECT {
 HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::WindowFlags flags)
     : QDockWidget(tr("Horizontal"), parent, flags), scope(scope) {
 
-    // Initialize elements
+    // Initialize elements. Rate/window/frequency are drop-downs over the
+    // exact hardware preset combinations (no free typing except the Roll
+    // time range): faster to pick than stepping, and the short two-digit
+    // labels keep the unit visible at narrow dock widths.
     this->samplerateLabel = new QLabel(tr("Samplerate"));
-    this->samplerateSiSpinBox = new SiSpinBox(UNIT_SAMPLES);
-    this->samplerateSiSpinBox->setMinimum(1);
-    this->samplerateSiSpinBox->setMaximum(1e8);
-    this->samplerateSiSpinBox->setUnitPostfix("/s");
-    // Exact buffer/rate combinations produce long fractions (e.g. 436.907µs);
-    // two significant digits keep the unit visible in the spinbox.
-    this->samplerateSiSpinBox->setDisplayPrecision(2);
+    this->samplerateComboBox = new QComboBox();
 
     this->timebaseLabel = new QLabel(tr("Time range"));
-    this->timebaseSiSpinBox = new SiSpinBox(UNIT_SECONDS);
-    // Default (Roll/free) stepping; replaced by exact buffer/rate windows via
-    // setTimeRangeSteps() once the device limits are known.
-    this->timebaseSiSpinBox->setSteps(QList<double>() << 1.0 << 2.0 << 4.0 << 10.0);
-    this->timebaseSiSpinBox->setDisplayPrecision(2);
-    this->timebaseSiSpinBox->setMinimum(1e-9);
-    this->timebaseSiSpinBox->setMaximum(3.6e3);
+    this->timeRangeComboBox = new QComboBox();
 
     this->frequencybaseLabel = new QLabel(tr("Frequency range"));
-    this->frequencybaseSiSpinBox = new SiSpinBox(UNIT_HERTZ);
-    this->frequencybaseSiSpinBox->setDisplayPrecision(2);
-    this->frequencybaseSiSpinBox->setMinimum(1.0);
-    this->frequencybaseSiSpinBox->setMaximum(100e6);
+    this->frequencyRangeComboBox = new QComboBox();
 
     this->recordLengthLabel = new QLabel(tr("Record length"));
     this->recordLengthComboBox = new QComboBox();
@@ -65,11 +52,11 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     this->dockLayout->setColumnMinimumWidth(0, 64);
     this->dockLayout->setColumnStretch(1, 1);
     this->dockLayout->addWidget(this->samplerateLabel, 0, 0);
-    this->dockLayout->addWidget(this->samplerateSiSpinBox, 0, 1);
+    this->dockLayout->addWidget(this->samplerateComboBox, 0, 1);
     this->dockLayout->addWidget(this->timebaseLabel, 1, 0);
-    this->dockLayout->addWidget(this->timebaseSiSpinBox, 1, 1);
+    this->dockLayout->addWidget(this->timeRangeComboBox, 1, 1);
     this->dockLayout->addWidget(this->frequencybaseLabel, 2, 0);
-    this->dockLayout->addWidget(this->frequencybaseSiSpinBox, 2, 1);
+    this->dockLayout->addWidget(this->frequencyRangeComboBox, 2, 1);
     this->dockLayout->addWidget(this->recordLengthLabel, 3, 0);
     this->dockLayout->addWidget(this->recordLengthComboBox, 3, 1);
     this->dockLayout->addWidget(this->formatLabel, 4, 0);
@@ -79,9 +66,10 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     SetupDockWidget(this, dockWidget, dockLayout);
 
     // Connect signals and slots
-    connect(this->samplerateSiSpinBox, SELECT<double>::OVERLOAD_OF(&QDoubleSpinBox::valueChanged), this, &HorizontalDock::samplerateSelected);
-    connect(this->timebaseSiSpinBox, SELECT<double>::OVERLOAD_OF(&QDoubleSpinBox::valueChanged), this, &HorizontalDock::timebaseSelected);
-    connect(this->frequencybaseSiSpinBox, SELECT<double>::OVERLOAD_OF(&QDoubleSpinBox::valueChanged), this, &HorizontalDock::frequencybaseSelected);
+    connect(this->samplerateComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), this, &HorizontalDock::samplerateSelected);
+    connect(this->timeRangeComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), this, &HorizontalDock::timebaseSelected);
+    connect(this->timeRangeComboBox, SELECT<const QString &>::OVERLOAD_OF(&QComboBox::activated), this, &HorizontalDock::timeRangeEdited);
+    connect(this->frequencyRangeComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), this, &HorizontalDock::frequencybaseSelected);
     connect(this->recordLengthComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), this, &HorizontalDock::recordLengthSelected);
     connect(this->formatComboBox, SELECT<int>::OVERLOAD_OF(&QComboBox::currentIndexChanged), this, &HorizontalDock::formatSelected);
 
@@ -101,37 +89,73 @@ void HorizontalDock::closeEvent(QCloseEvent *event) {
     event->accept();
 }
 
+/// \brief Index of the item whose value is nearest to \param value (-1 if empty).
+static int nearestComboIndex(const QComboBox *comboBox, double value) {
+    int best = -1;
+    double bestDiff = 0;
+    for (int i = 0; i < comboBox->count(); ++i) {
+        double diff = fabs(comboBox->itemData(i).toDouble() - value);
+        if (best < 0 || diff < bestDiff) {
+            best = i;
+            bestDiff = diff;
+        }
+    }
+    return best;
+}
+
+/// \brief Rebuild a drop-down from values, labelled with two significant
+/// digits (via valueToString precision 2) so the unit stays visible.
+/// \param postfix Appended to every label (e.g. "/s" for samplerates).
+/// \param currentValue Value whose nearest item becomes current.
+static void rebuildValueCombo(QComboBox *comboBox, const QList<double> &values, Unit unit,
+                              const QString &postfix, double currentValue) {
+    const QSignalBlocker blocker(comboBox);
+    comboBox->clear();
+    for (double value : values)
+        comboBox->addItem(valueToString(value, unit, 2) + postfix, value);
+    int index = nearestComboIndex(comboBox, currentValue);
+    if (index >= 0) comboBox->setCurrentIndex(index);
+}
+
 void HorizontalDock::setFrequencybase(double frequencybase) {
-    QSignalBlocker blocker(frequencybaseSiSpinBox);
-    // Spinbox presents the full horizontal window, not the per-division step.
-    frequencybaseSiSpinBox->setValue(frequencybase * DIVS_TIME);
+    const QSignalBlocker blocker(frequencyRangeComboBox);
+    // Drop-down presents the full horizontal window, not the per-division step.
+    int index = nearestComboIndex(frequencyRangeComboBox, frequencybase * DIVS_TIME);
+    if (index >= 0) frequencyRangeComboBox->setCurrentIndex(index);
 }
 
 void HorizontalDock::setSamplerate(double samplerate) {
-    QSignalBlocker blocker(samplerateSiSpinBox);
-    samplerateSiSpinBox->setValue(samplerate);
+    const QSignalBlocker blocker(samplerateComboBox);
+    int index = nearestComboIndex(samplerateComboBox, samplerate);
+    if (index >= 0) samplerateComboBox->setCurrentIndex(index);
 }
 
 double HorizontalDock::setTimebase(double timebase) {
-    // Spinbox presents the full horizontal window, not the per-division step.
-    // The value is set exactly: callers pass recordTime/DIVS_TIME, so the full
-    // capture fills the screen. (In Roll mode this remains a free scale.)
-    QSignalBlocker blocker(timebaseSiSpinBox);
-    // Always show/return the exact value: the time scale is the actual record
-    // time. Stepping from here lands on the neighbouring list combination
-    // (SiSpinBox locates neighbours of the current value in mode 1).
-    timebaseSiSpinBox->setValue(timebase * DIVS_TIME);
-    return timebaseSiSpinBox->value() / DIVS_TIME;
+    // Drop-down presents the full horizontal window, not the per-division step.
+    // The return value is always exact (callers pass recordTime/DIVS_TIME, so
+    // the full capture fills the screen); the drop-down just selects the
+    // nearest combination for display. In Roll mode (no preset windows) the
+    // combo is editable and shows the exact free-scale value as text.
+    const QSignalBlocker blocker(timeRangeComboBox);
+    double timeRange = timebase * DIVS_TIME;
+    if (timeRangeSteps.isEmpty()) {
+        timeRangeComboBox->setCurrentText(valueToString(timeRange, UNIT_SECONDS, 2));
+    } else {
+        int index = nearestComboIndex(timeRangeComboBox, timeRange);
+        if (index >= 0) timeRangeComboBox->setCurrentIndex(index);
+    }
+    return timebase;
 }
 
 void HorizontalDock::setTimeRangeSteps(const QList<double> &windows) {
     timeRangeSteps = windows;
-    QSignalBlocker blocker(timebaseSiSpinBox);
-    timebaseSiSpinBox->setMode(windows.isEmpty() ? 0 : 1);
+    // Roll mode: no finite windows - keep the combo editable for a free scale.
+    timeRangeComboBox->setEditable(windows.isEmpty());
     if (!windows.isEmpty()) {
-        timebaseSiSpinBox->setSteps(windows);
-        timebaseSiSpinBox->setMinimum(windows.first());
-        timebaseSiSpinBox->setMaximum(windows.last());
+        rebuildValueCombo(timeRangeComboBox, windows, UNIT_SECONDS, QString(),
+                          scope->horizontal.timebase * DIVS_TIME);
+    } else {
+        setTimebase(scope->horizontal.timebase);
     }
 }
 
@@ -184,35 +208,34 @@ void HorizontalDock::setSamplerateSteps(const QList<double> &sampleSteps) {
 }
 
 void HorizontalDock::setSamplerateLimits(double minimum, double maximum) {
-    QSignalBlocker blocker(samplerateSiSpinBox);
-    this->samplerateSiSpinBox->setMinimum(minimum);
-    this->samplerateSiSpinBox->setMaximum(maximum);
+    Q_UNUSED(minimum);
+    Q_UNUSED(maximum);
+    // No-op: the drop-down entries themselves define the available range.
 }
 
 void HorizontalDock::setSamplerateSteps(int mode, QList<double> steps) {
-    QSignalBlocker samplerateBlocker(samplerateSiSpinBox);
-    samplerateSiSpinBox->setMode(mode);
-    samplerateSiSpinBox->setSteps(steps);
-    // Spectrum full span is exactly the samplerate (N bins x rate/N), so the
-    // same rates are the exact frequency-range steps.
-    QSignalBlocker frequencyBlocker(frequencybaseSiSpinBox);
-    frequencybaseSiSpinBox->setMode(mode);
-    frequencybaseSiSpinBox->setSteps(steps);
-    // Min/max are owned by setSamplerateLimits() (true device limits); the
-    // step list only governs stepping, exactly as for the time range.
+    Q_UNUSED(mode);
+    // Preset samplerates in S/s. The spectrum's full span is exactly the
+    // samplerate (N bins x rate/N), so the same values are its presets.
+    rebuildValueCombo(samplerateComboBox, steps, UNIT_SAMPLES, tr("/s"), scope->horizontal.samplerate);
+    rebuildValueCombo(frequencyRangeComboBox, steps, UNIT_HERTZ, QString(),
+                      scope->horizontal.frequencybase * DIVS_TIME);
 }
 
 /// \brief Called when the frequencybase spinbox changes its value.
 /// \param frequencybase The frequencybase in hertz.
-void HorizontalDock::frequencybaseSelected(double frequencyRange) {
-    double frequencybase = frequencyRange / DIVS_TIME;
+void HorizontalDock::frequencybaseSelected(int index) {
+    if (index < 0) return;
+    double frequencybase = frequencyRangeComboBox->itemData(index).toDouble() / DIVS_TIME;
     scope->horizontal.frequencybase = frequencybase;
     emit frequencybaseChanged(frequencybase);
 }
 
 /// \brief Called when the samplerate spinbox changes its value.
 /// \param samplerate The samplerate in samples/second.
-void HorizontalDock::samplerateSelected(double samplerate) {
+void HorizontalDock::samplerateSelected(int index) {
+    if (index < 0) return;
+    double samplerate = samplerateComboBox->itemData(index).toDouble();
     scope->horizontal.samplerate = samplerate;
     scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Samplerrate;
     emit samplerateChanged(samplerate);
@@ -220,7 +243,20 @@ void HorizontalDock::samplerateSelected(double samplerate) {
 
 /// \brief Called when the timebase spinbox changes its value.
 /// \param timebase The timebase in seconds.
-void HorizontalDock::timebaseSelected(double timeRange) {
+void HorizontalDock::timebaseSelected(int index) {
+    if (index < 0 || timeRangeSteps.isEmpty()) return;
+    double timebase = timeRangeComboBox->itemData(index).toDouble() / DIVS_TIME;
+    scope->horizontal.timebase = timebase;
+    scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Duration;
+    emit timebaseChanged(timebase);
+}
+
+/// \brief Called when the editable (Roll) time-range drop-down is confirmed.
+void HorizontalDock::timeRangeEdited(const QString &text) {
+    if (!timeRangeSteps.isEmpty()) return;
+    bool ok = false;
+    double timeRange = stringToValue(text, UNIT_SECONDS, &ok);
+    if (!ok || timeRange <= 0) return;
     double timebase = timeRange / DIVS_TIME;
     scope->horizontal.timebase = timebase;
     scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Duration;

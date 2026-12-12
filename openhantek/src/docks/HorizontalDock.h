@@ -13,8 +13,6 @@ class QLabel;
 class QCheckBox;
 class QComboBox;
 
-class SiSpinBox;
-
 struct DsoSettingsScope;
 
 Q_DECLARE_METATYPE(std::vector<unsigned>)
@@ -51,18 +49,19 @@ class HorizontalDock : public QDockWidget {
     /// \brief Updates the available record lengths in the combo box.
     /// \param recordLengths The available record lengths for the combo box.
     void setAvailableRecordLengths(const std::vector<unsigned> &recordLengths);
-    /// \brief Updates the minimum and maximum of the samplerate spin box.
-    /// \param minimum The minimum value the spin box should accept.
-    /// \param maximum The minimum value the spin box should accept.
+    /// \brief (Retained for signal compatibility; the drop-down items
+    /// themselves define the available range, so this is a no-op.)
     void setSamplerateLimits(double minimum, double maximum);
-    /// \brief Updates the mode and steps of the samplerate spin box.
-    /// \param mode The mode value the spin box should accept.
+    /// \brief Rebuild the samplerate/frequency drop-downs from preset rates.
+    /// \param mode Unused (kept for the fixed-device samplerateSet signal).
+    /// \param steps Ascending preset samplerates in S/s.
     /// \param steps The steps value the spin box should accept.
     void setSamplerateSteps(int mode, QList<double> sampleSteps);
-    /// \brief Offer the achievable samplerates as spinbox steps (mode 1).
+    /// \brief Offer the achievable samplerates as drop-down entries.
     void setSamplerateSteps(const QList<double> &sampleSteps);
-    /// \brief Offer the exact time windows (recordLength/rate) as time-range steps.
-    /// \param windows Ascending full-window durations for the active buffer.
+    /// \brief Offer the exact time windows (recordLength/rate) as drop-down entries.
+    /// \param windows Ascending full-window durations for the active buffer;
+    /// empty in Roll mode (combo becomes editable for a free scale).
     void setTimeRangeSteps(const QList<double> &windows);
 
   protected:
@@ -70,14 +69,14 @@ class HorizontalDock : public QDockWidget {
 
     QGridLayout *dockLayout;           ///< The main layout for the dock window
     QWidget *dockWidget;               ///< The main widget for the dock window
-    QLabel *samplerateLabel;           ///< The label for the samplerate spinbox
-    QLabel *timebaseLabel;             ///< The label for the timebase spinbox
-    QLabel *frequencybaseLabel;        ///< The label for the frequencybase spinbox
+    QLabel *samplerateLabel;           ///< The label for the samplerate drop-down
+    QLabel *timebaseLabel;             ///< The label for the time-range drop-down
+    QLabel *frequencybaseLabel;        ///< The label for the frequency-range drop-down
     QLabel *recordLengthLabel;         ///< The label for the record length combobox
     QLabel *formatLabel;               ///< The label for the format combobox
-    SiSpinBox *samplerateSiSpinBox;    ///< Selects the samplerate for aquisitions
-    SiSpinBox *timebaseSiSpinBox;      ///< Selects the timebase for voltage graphs
-    SiSpinBox *frequencybaseSiSpinBox; ///< Selects the frequencybase for spectrum graphs
+    QComboBox *samplerateComboBox;     ///< Selects the samplerate preset
+    QComboBox *timeRangeComboBox;      ///< Selects the time-range preset
+    QComboBox *frequencyRangeComboBox; ///< Selects the frequency-range preset
     QComboBox *recordLengthComboBox;   ///< Selects the record length for aquisitions
     QComboBox *formatComboBox;         ///< Selects the way the sampled data is
                                        /// interpreted and shown
@@ -88,9 +87,10 @@ class HorizontalDock : public QDockWidget {
     QStringList formatStrings; ///< Strings for the formats
 
   protected slots:
-    void frequencybaseSelected(double frequencybase);
-    void samplerateSelected(double samplerate);
-    void timebaseSelected(double timebase);
+    void frequencybaseSelected(int index);
+    void samplerateSelected(int index);
+    void timebaseSelected(int index);
+    void timeRangeEdited(const QString &text);
     void recordLengthSelected(int index);
     void formatSelected(int index);
 
