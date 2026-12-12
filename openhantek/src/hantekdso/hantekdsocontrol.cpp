@@ -22,6 +22,16 @@
 using namespace Hantek;
 using namespace Dso;
 
+/// \brief Index of the largest (non-Roll) record length of the given limits.
+/// Id 0 is Roll (UINT_MAX), so it must never seed the comparison.
+static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
+    unsigned largest = 1;
+    for (unsigned i = 2; i < limits->recordLengths.size(); ++i)
+        if (limits->recordLengths[i] != UINT_MAX && limits->recordLengths[i] > limits->recordLengths[largest])
+            largest = i;
+    return largest;
+}
+
 /// \brief Start sampling process.
 void HantekDsoControl::enableSampling(bool enabled) {
     sampling = enabled;
@@ -51,6 +61,10 @@ HantekDsoControl::HantekDsoControl(USBDevice *device)
 
     // Apply special requirements by the devices model
     device->getModel()->applyRequirements(this);
+
+    // Start from the largest finite buffer; single-channel use switches to
+    // the interleaved largest via setChannelUsed().
+    controlsettings.recordLengthId = maxRecordLengthId(&specification->samplerate.single);
 
     // Identity per-range correction until a unit's table is loaded (§9).
     controlsettings.gainCalibration.assign(
@@ -954,15 +968,6 @@ void HantekDsoControl::restoreTargets() {
         this->setRecordTime();
 }
 
-/// \brief Index of the largest (non-Roll) record length of the given limits.
-/// Id 0 is Roll (UINT_MAX), so it must never seed the comparison.
-static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
-    unsigned largest = 1;
-    for (unsigned i = 2; i < limits->recordLengths.size(); ++i)
-        if (limits->recordLengths[i] != UINT_MAX && limits->recordLengths[i] > limits->recordLengths[largest])
-            largest = i;
-    return largest;
-}
 
 /// \brief One selectable (rate, window) combination for a buffer: rate_i with
 /// window_i = recordLength/rate_i. Both horizontal selectors walk this single
@@ -1095,8 +1100,12 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
         if (!explicitValue) {
             // Restore at the current buffer: keep the rate, adjust only the
             // downsampler (buffer was changed explicitly via setRecordLength).
+            // Maintain the active limit set across restores (buffer changes
+            // must not silently drop e.g. interleaved multi limits at slow
+            // rates); only a rate above single.max forces multi.
             bool fastRate = (controlsettings.usedChannels <= 1) &&
-                            (samplerate > specification->samplerate.single.max);
+                            (controlsettings.samplerate.limits == &specification->samplerate.multi ||
+                             samplerate > specification->samplerate.single.max);
             unsigned downsampler = 0;
             getBestSamplerate(samplerate, fastRate, false, &(downsampler));
             if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
@@ -1284,7 +1293,19 @@ Dso::ErrorCode HantekDsoControl::setChannelUsed(ChannelID channel, bool used) {
     bool fastRateChanged = (controlsettings.usedChannels <= 1) != (channelCount <= 1);
     controlsettings.usedChannels = channelCount;
 
-    if (fastRateChanged) this->updateSamplerateLimits();
+    if (fastRateChanged) {
+        // Switch to the new limit set at its largest buffer (e.g. 64k
+        // interleaved in single-channel use): the offered rate/window
+        // combinations are built on the largest buffers, so the active
+        // buffer must actually be that large. Then re-apply the rate /
+        // duration target under the new limits.
+        const auto *limits = (controlsettings.usedChannels <= 1) ? &specification->samplerate.multi
+                                                                  : &specification->samplerate.single;
+        if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
+        updateRecordLength(maxRecordLengthId(limits));
+        this->restoreTargets();
+        this->updateSamplerateLimits();
+    }
 
     return Dso::ErrorCode::NONE;
 }
