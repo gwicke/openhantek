@@ -103,8 +103,10 @@ void SiSpinBox::stepBy(int steps) {
         // Get how often the steps have to be fully ran through
         int stepsFully = (this->mode == 0) ? (int)floor(log(this->value() / this->steps.first()) / log(stepsSpan)) : 0;
         // And now the remaining multiple
+        // Mode 1 steps are absolute values, so compare against the value itself
+        // (value/minimum() indexed the list at a meaningless position).
         double stepMultiple =
-            (this->mode == 0) ? this->value() / pow(stepsSpan, stepsFully) : this->value() / this->minimum();
+            (this->mode == 0) ? this->value() / pow(stepsSpan, stepsFully) : this->value();
         // Now get the neighbours of the current value from our steps list
         int remainingSteps = 0;
         for (; remainingSteps <= stepsCount; ++remainingSteps) {
@@ -153,7 +155,10 @@ void SiSpinBox::setUnitPostfix(const QString &postfix) { this->unitPostfix = pos
 /// \brief Set the steps the spin box will take.
 /// \param steps The steps, will be extended with the ratio from the start after
 /// the last element.
-void SiSpinBox::setSteps(const QList<double> &steps) { this->steps = steps; }
+void SiSpinBox::setSteps(const QList<double> &steps) {
+    this->steps = steps;
+    this->steppedTo = false; // stepId index into the old list is meaningless now
+}
 
 /// \brief Set the mode.
 /// \param mode The mode, the value 0 will have fixed interval, otherwise the

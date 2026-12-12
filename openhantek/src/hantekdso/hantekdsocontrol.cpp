@@ -934,6 +934,10 @@ unsigned HantekDsoControl::updateSamplerate(unsigned downsampler, bool fastRate)
     // Emit signals for changed settings
     if (fastRateChanged) {
         emit availableRecordLengthsChanged(controlsettings.samplerate.limits->recordLengths);
+        // Limits changed: refresh samplerate min/max and the exact rate/window
+        // step lists for the new limits (otherwise the spinboxes keep the old
+        // limits' range, e.g. topping out at the single-channel max).
+        updateSamplerateLimits();
         emit recordLengthChanged(getRecordLength());
     }
 

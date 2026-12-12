@@ -73,13 +73,20 @@ void applySettingsToDevice(HantekDsoControl *dsoControl, DsoSettingsScope *scope
     else
         dsoControl->setRecordTime(scope->horizontal.timebase * DIVS_TIME);
 
-    if (dsoControl->getAvailableRecordLengths().empty())
-        dsoControl->setRecordLength(scope->horizontal.recordLength);
-    else {
+    // The rate/time call above already defaulted to the longest buffer.
+    // Restore the saved record length only if it is a finite length of the
+    // now-active limits; a saved Roll (UINT_MAX, possibly poisoned into the
+    // settings file by an earlier bug) or a length from the other channel
+    // configuration must not re-impose Roll/short buffers at startup.
+    // Roll remains selectable during the session via the combo.
+    if (!dsoControl->getAvailableRecordLengths().empty()) {
         auto recLenVec = dsoControl->getAvailableRecordLengths();
         ptrdiff_t index = std::distance(recLenVec.begin(),
                                         std::find(recLenVec.begin(), recLenVec.end(), scope->horizontal.recordLength));
-        dsoControl->setRecordLength(index < 0 ? 1 : (unsigned)index);
+        unsigned largest = 1;
+        for (unsigned i = 1; i < recLenVec.size(); ++i)
+            if (recLenVec[i] != UINT_MAX && recLenVec[i] > recLenVec[largest]) largest = i;
+        dsoControl->setRecordLength(index <= 0 ? largest : (unsigned)index);
     }
     dsoControl->setTriggerMode(scope->trigger.mode);
     dsoControl->setPretriggerPosition(scope->trigger.position * scope->horizontal.timebase * DIVS_TIME);
