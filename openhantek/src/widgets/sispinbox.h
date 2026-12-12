@@ -27,6 +27,9 @@ class SiSpinBox : public QDoubleSpinBox {
     bool setUnit(Unit unit);
     void setUnitPostfix(const QString &postfix);
     void setSteps(const QList<double> &steps);
+    /// \brief Display precision for textFromValue: significant digits passed to
+    /// valueToString (default -1 = auto). Does not affect the stored value.
+    void setDisplayPrecision(int precision);
     void setMode(const int mode);
 
   private:
@@ -37,6 +40,7 @@ class SiSpinBox : public QDoubleSpinBox {
     QString unitPostfix; ///< Shown after the unit
     QList<double> steps; ///< The steps, begins from start after last element
     int mode;            ///< The mode, fixed or constant
+    int displayPrecision = -1; ///< Significant digits for display (-1 = auto)
 
     bool steppedTo; ///< true, if the current value was reached using stepBy
     int stepId;     ///< The index of the last step reached using stepBy

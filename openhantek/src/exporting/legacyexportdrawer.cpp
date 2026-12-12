@@ -53,15 +53,15 @@ bool LegacyExportDrawer::exportSamples(const PPresult *result, QPaintDevice* pai
                          QTextOption(Qt::AlignRight));
         // Print samplerate
         painter.drawText(QRectF(lineHeight * 10 + stretchBase, 0, stretchBase, lineHeight),
-                         valueToString(settings->scope.horizontal.samplerate, UNIT_SAMPLES) + tr("/s"),
+                         valueToString(settings->scope.horizontal.samplerate, UNIT_SAMPLES, 2) + tr("/s"),
                          QTextOption(Qt::AlignRight));
         // Print time range (full window)
         painter.drawText(QRectF(lineHeight * 10 + stretchBase * 2, 0, stretchBase, lineHeight),
-                         valueToString(settings->scope.horizontal.timebase * DIVS_TIME, UNIT_SECONDS, 0),
+                         valueToString(settings->scope.horizontal.timebase * DIVS_TIME, UNIT_SECONDS, 2),
                          QTextOption(Qt::AlignRight));
         // Print frequency range (full window)
         painter.drawText(QRectF(lineHeight * 10 + stretchBase * 3, 0, stretchBase, lineHeight),
-                         valueToString(settings->scope.horizontal.frequencybase * DIVS_TIME, UNIT_HERTZ, 0),
+                         valueToString(settings->scope.horizontal.frequencybase * DIVS_TIME, UNIT_HERTZ, 2),
                          QTextOption(Qt::AlignRight));
 
         // Draw the measurement table

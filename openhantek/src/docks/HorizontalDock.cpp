@@ -34,17 +34,22 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     this->samplerateSiSpinBox->setMinimum(1);
     this->samplerateSiSpinBox->setMaximum(1e8);
     this->samplerateSiSpinBox->setUnitPostfix("/s");
+    // Exact buffer/rate combinations produce long fractions (e.g. 436.907µs);
+    // two significant digits keep the unit visible in the spinbox.
+    this->samplerateSiSpinBox->setDisplayPrecision(2);
 
     this->timebaseLabel = new QLabel(tr("Time range"));
     this->timebaseSiSpinBox = new SiSpinBox(UNIT_SECONDS);
     // Default (Roll/free) stepping; replaced by exact buffer/rate windows via
     // setTimeRangeSteps() once the device limits are known.
     this->timebaseSiSpinBox->setSteps(QList<double>() << 1.0 << 2.0 << 4.0 << 10.0);
+    this->timebaseSiSpinBox->setDisplayPrecision(2);
     this->timebaseSiSpinBox->setMinimum(1e-9);
     this->timebaseSiSpinBox->setMaximum(3.6e3);
 
     this->frequencybaseLabel = new QLabel(tr("Frequency range"));
     this->frequencybaseSiSpinBox = new SiSpinBox(UNIT_HERTZ);
+    this->frequencybaseSiSpinBox->setDisplayPrecision(2);
     this->frequencybaseSiSpinBox->setMinimum(1.0);
     this->frequencybaseSiSpinBox->setMaximum(100e6);
 

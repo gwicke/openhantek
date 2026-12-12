@@ -72,7 +72,7 @@ double SiSpinBox::valueFromText(const QString &text) const { return stringToValu
 /// \brief Get string representation of value.
 /// \param val Value in base unit.
 /// \return String representation containing value and (prefix+)unit.
-QString SiSpinBox::textFromValue(double val) const { return valueToString(val, this->unit, -1) + this->unitPostfix; }
+QString SiSpinBox::textFromValue(double val) const { return valueToString(val, this->unit, displayPrecision) + this->unitPostfix; }
 
 /// \brief Fixes the text after the user finished changing it.
 /// \param input The content of the text box.
@@ -155,6 +155,8 @@ void SiSpinBox::setUnitPostfix(const QString &postfix) { this->unitPostfix = pos
 /// \brief Set the steps the spin box will take.
 /// \param steps The steps, will be extended with the ratio from the start after
 /// the last element.
+void SiSpinBox::setDisplayPrecision(int precision) { this->displayPrecision = precision; }
+
 void SiSpinBox::setSteps(const QList<double> &steps) {
     this->steps = steps;
     this->steppedTo = false; // stepId index into the old list is meaningless now
