@@ -240,6 +240,10 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
 
     connect(dsoControl, &HantekDsoControl::availableRecordLengthsChanged, horizontalDock,
             &HorizontalDock::setAvailableRecordLengths);
+    // Keep the combo (and scope record length) reflecting the device's actual
+    // buffer, incl. forced-largest on rate/time changes and Roll restores.
+    connect(dsoControl, &HantekDsoControl::recordLengthChanged, horizontalDock,
+            [horizontalDock](unsigned long recordLength) { horizontalDock->setRecordLength((unsigned)recordLength); });
     connect(dsoControl, &HantekDsoControl::samplerateLimitsChanged, horizontalDock,
             &HorizontalDock::setSamplerateLimits);
     connect(dsoControl, &HantekDsoControl::samplerateSet, horizontalDock,

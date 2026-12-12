@@ -171,14 +171,12 @@ void HorizontalDock::setAvailableRecordLengths(const std::vector<unsigned> &reco
         addRecordLength(recordLengthComboBox, recordLength);
     }
 
-    // Default to the longest available capture (largest finite length).
-    unsigned largest = UINT_MAX;
-    for (auto recordLength : recordLengths)
-        if (recordLength != UINT_MAX && (largest == UINT_MAX || recordLength > largest)) largest = recordLength;
-    if (largest != UINT_MAX)
-        setRecordLength(largest);
-    else
-        setRecordLength(scope->horizontal.recordLength);
+    // Show the device's current record length (kept in scope by
+    // recordLengthChanged from the control). Defaulting-to-largest is the
+    // control layer's job on explicit rate/time-range changes; doing it here
+    // would only change the display while the device stayed e.g. in Roll
+    // (divider 1000), leaving samplerate limits at 1/1000 of their range.
+    setRecordLength(scope->horizontal.recordLength);
 }
 
 void HorizontalDock::setSamplerateSteps(const QList<double> &sampleSteps) {
