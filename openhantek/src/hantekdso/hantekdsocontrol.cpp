@@ -594,8 +594,11 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
         const double offset = controlsettings.voltage[channel].offsetReal;
         const double gainStep = specification->gain[gainID].gainSteps;
 
-        // Convert data from the oscilloscope and write it into the sample buffer
-        unsigned bufferPosition = controlsettings.trigger.point * 2;
+        // Convert data from the oscilloscope and write it into the sample buffer.
+        // In fast-rate mode the device trigger point counts interleaved
+        // samples (the units of the full record length), unlike normal mode
+        // where it counts per-channel samples and the byte offset is point*2.
+        unsigned bufferPosition = controlsettings.trigger.point;
         if (specification->sampleSize > 8) {
             for (unsigned pos = 0; pos < totalSampleCount; ++pos, ++bufferPosition) {
                 if (bufferPosition >= totalSampleCount) bufferPosition %= totalSampleCount;
@@ -1530,11 +1533,13 @@ void HantekDsoControl::forceTrigger() { modifyCommand<BulkCommand>(BulkCode::FOR
 Dso::ErrorCode HantekDsoControl::setPretriggerPosition(double position) {
     if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
 
-    // All trigger positions are measured in samples
+    // All trigger positions are measured in samples. In fast-rate mode the
+    // samplerate is the interleaved rate and the record length counts
+    // interleaved samples, so positionSamples (seconds * interleaved rate)
+    // is already in the field's units - dividing by the channel count
+    // would mix units with the recordLength term below.
     double positionSamples = position * controlsettings.samplerate.current;
     unsigned recordLength = getRecordLength();
-    // Fast rate mode uses both channels
-    if (isFastRate()) positionSamples /= specification->channels;
 
     switch (specification->cmdSetPretrigger) {
     case BulkCode::SETTRIGGERANDSAMPLERATE: {
