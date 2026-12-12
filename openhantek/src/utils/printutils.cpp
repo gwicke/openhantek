@@ -47,17 +47,17 @@ QString valueToString(double value, Unit unit, int precision) {
         else if (fabs(value) < 1e-3)
             return QApplication::tr("%L1 µs").arg(value / 1e-6, 0, format,
                                                   (precision <= 0) ? precision
-                                                                   : (precision - 7 - (int)floor(log10(fabs(value)))));
+                                                                   : qBound(0, precision - 7 - (int)floor(log10(fabs(value))), precision));
         else if (fabs(value) < 1.0)
             return QApplication::tr("%L1 ms").arg(value / 1e-3, 0, format,
                                                   (precision <= 0) ? precision
-                                                                   : (precision - 4 - (int)floor(log10(fabs(value)))));
+                                                                   : qBound(0, precision - 4 - (int)floor(log10(fabs(value))), precision));
         else if (fabs(value) < 60)
             return QApplication::tr("%L1 s").arg(
-                value, 0, format, (precision <= 0) ? precision : (precision - 1 - (int)floor(log10(fabs(value)))));
+                value, 0, format, (precision <= 0) ? precision : qBound(0, precision - 1 - (int)floor(log10(fabs(value))), precision));
         else if (fabs(value) < 3600)
             return QApplication::tr("%L1 min").arg(
-                value / 60, 0, format, (precision <= 0) ? precision : (precision - 1 - (int)floor(log10(value / 60))));
+                value / 60, 0, format, (precision <= 0) ? precision : qBound(0, precision - 1 - (int)floor(log10(value / 60)), precision));
         else
             return QApplication::tr("%L1 h").arg(
                 value / 3600, 0, format,
@@ -71,10 +71,10 @@ QString valueToString(double value, Unit unit, int precision) {
                 value, 0, format, (precision <= 0) ? precision : qBound(0, precision - 1 - logarithm, precision));
         else if (fabs(value) < 1e6)
             return QApplication::tr("%L1 kHz").arg(value / 1e3, 0, format,
-                                                   (precision <= 0) ? precision : precision + 2 - logarithm);
+                                                   (precision <= 0) ? precision : qMax(0, precision + 2 - logarithm));
         else if (fabs(value) < 1e9)
             return QApplication::tr("%L1 MHz").arg(value / 1e6, 0, format,
-                                                   (precision <= 0) ? precision : precision + 5 - logarithm);
+                                                   (precision <= 0) ? precision : qMax(0, precision + 5 - logarithm));
         else
             return QApplication::tr("%L1 GHz").arg(value / 1e9, 0, format,
                                                    (precision <= 0) ? precision : qMax(0, precision + 8 - logarithm));
@@ -87,10 +87,10 @@ QString valueToString(double value, Unit unit, int precision) {
                 value, 0, format, (precision <= 0) ? precision : qBound(0, precision - 1 - logarithm, precision));
         else if (fabs(value) < 1e6)
             return QApplication::tr("%L1 kS").arg(value / 1e3, 0, format,
-                                                  (precision <= 0) ? precision : precision + 2 - logarithm);
+                                                  (precision <= 0) ? precision : qMax(0, precision + 2 - logarithm));
         else if (fabs(value) < 1e9)
             return QApplication::tr("%L1 MS").arg(value / 1e6, 0, format,
-                                                  (precision <= 0) ? precision : precision + 5 - logarithm);
+                                                  (precision <= 0) ? precision : qMax(0, precision + 5 - logarithm));
         else
             return QApplication::tr("%L1 GS").arg(value / 1e9, 0, format,
                                                   (precision <= 0) ? precision : qMax(0, precision + 8 - logarithm));

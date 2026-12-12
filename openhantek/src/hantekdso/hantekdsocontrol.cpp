@@ -824,6 +824,12 @@ unsigned HantekDsoControl::updateRecordLength(RecordLengthID index) {
 
         // Samplerate dividers changed, recalculate it
         this->restoreTargets();
+    } else {
+        // Buffer changed at constant divider (e.g. explicit samplerate/time
+        // forcing the largest buffer): the exact rate/window step lists are
+        // per-buffer, so refresh them here too - every path that changes the
+        // record length goes through this function.
+        this->updateSamplerateLimits();
     }
 
     return controlsettings.samplerate.limits->recordLengths[index];
@@ -1057,8 +1063,6 @@ Dso::ErrorCode HantekDsoControl::setRecordLength(unsigned index) {
     restoreTargets();
     setPretriggerPosition(controlsettings.trigger.position);
 
-    // Buffer size changed at constant divider: refresh exact rate/window steps.
-    updateSamplerateLimits();
     emit recordLengthChanged(getRecordLength());
     return Dso::ErrorCode::NONE;
 }
