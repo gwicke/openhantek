@@ -29,8 +29,10 @@ endif()
 
 if("${CMAKE_SYSTEM}" MATCHES "Linux")
   if(EXISTS "/lib/udev/rules.d/")
+    # Own component (not Runtime): installing the binary must not fail just
+    # because the udev rules directory is not writable (e.g. no root).
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/firmware/60-hantek.rules"
-      DESTINATION "/lib/udev/rules.d/" COMPONENT Runtime)
+      DESTINATION "/lib/udev/rules.d/" COMPONENT UdevRules)
   else()
     message(WARNING "Could not find udev rules directory (/lib/udev/rules.d/), skipping installation of udev rules.")
   endif()
