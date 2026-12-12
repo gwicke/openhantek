@@ -1299,11 +1299,23 @@ Dso::ErrorCode HantekDsoControl::setChannelUsed(ChannelID channel, bool used) {
     controlsettings.usedChannels = channelCount;
 
     if (fastRateChanged) {
+        // Preserve the time window (and with it the trigger position in
+        // seconds) across the mode switch: the buffer doubles/halves with
+        // the limit set, so preserving the samplerate instead would
+        // double/halve the window and the timebase. Only in Roll mode
+        // (no finite window) is the rate target kept.
+        bool wasRoll = isRollMode();
+        double duration = wasRoll ? 0.0 : (double)getRecordLength() / controlsettings.samplerate.current;
+        if (!wasRoll && duration > 0) {
+            controlsettings.samplerate.target.duration = duration;
+            controlsettings.samplerate.target.samplerateSet = ControlSettingsSamplerateTarget::Duration;
+        }
+
         // Switch to the new limit set at its largest buffer (e.g. 64k
         // interleaved in single-channel use): the offered rate/window
         // combinations are built on the largest buffers, so the active
-        // buffer must actually be that large. Then re-apply the rate /
-        // duration target under the new limits.
+        // buffer must actually be that large. Then re-apply the target
+        // (the duration, per above) under the new limits.
         const auto *limits = (controlsettings.usedChannels <= 1) ? &specification->samplerate.multi
                                                                   : &specification->samplerate.single;
         if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
