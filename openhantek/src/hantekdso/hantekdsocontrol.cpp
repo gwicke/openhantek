@@ -565,22 +565,6 @@ std::vector<unsigned char> HantekDsoControl::getSamples(unsigned &previousSample
 void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> &rawData) {
     const size_t totalSampleCount = (specification->sampleSize > 8) ? rawData.size() / 2 : rawData.size();
 
-    // TEMPORARY diagnostic for fast-rate trigger alignment: log the device
-    // trigger point and the configured pretrigger in interleaved samples.
-    // In steady triggering, (trigger index - rotation) must equal the
-    // pretrigger count; comparing point against totalSampleCount/local rate
-    // across mode switches identifies the firmware's counting units.
-    if (isFastRate()) {
-        static int diagCount = 0;
-        if (++diagCount <= 30 || diagCount % 60 == 0) {
-            double preInterleaved = controlsettings.trigger.position * controlsettings.samplerate.current;
-            qWarning() << "FASTRATE-DIAG point=" << controlsettings.trigger.point
-                       << "total=" << totalSampleCount << "rate=" << controlsettings.samplerate.current
-                       << "recLen=" << getRecordLength() << "posSec=" << controlsettings.trigger.position
-                       << "preInterleaved=" << preInterleaved << "rawBytes=" << rawData.size();
-        }
-    }
-
     QWriteLocker locker(&result.lock);
     result.samplerate = controlsettings.samplerate.current;
     result.append = isRollMode();
@@ -611,10 +595,11 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
         const double gainStep = specification->gain[gainID].gainSteps;
 
         // Convert data from the oscilloscope and write it into the sample buffer.
-        // In fast-rate mode the device trigger point counts interleaved
-        // samples (the units of the full record length), unlike normal mode
-        // where it counts per-channel samples and the byte offset is point*2.
-        unsigned bufferPosition = controlsettings.trigger.point;
+        // The device trigger point counts sample pairs (half the interleaved
+        // index) in both modes - verified on a DSO-2150: reported points stay
+        // within 0..recordLength/2 even in fast-rate mode - so the byte/sample
+        // rotation offset is point*2 here exactly as in normal mode.
+        unsigned bufferPosition = controlsettings.trigger.point * 2;
         if (specification->sampleSize > 8) {
             for (unsigned pos = 0; pos < totalSampleCount; ++pos, ++bufferPosition) {
                 if (bufferPosition >= totalSampleCount) bufferPosition %= totalSampleCount;
@@ -1549,18 +1534,19 @@ void HantekDsoControl::forceTrigger() { modifyCommand<BulkCommand>(BulkCode::FOR
 Dso::ErrorCode HantekDsoControl::setPretriggerPosition(double position) {
     if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
 
-    // All trigger positions are measured in samples. In fast-rate mode the
-    // samplerate is the interleaved rate and the record length counts
-    // interleaved samples, so positionSamples (seconds * interleaved rate)
-    // is already in the field's units - dividing by the channel count
-    // would mix units with the recordLength term below.
+    // All trigger positions are measured in samples. The trigger field's
+    // units are sample pairs (one pair = one sample per channel in normal
+    // mode, two interleaved samples in fast-rate mode) - the same units the
+    // device reports its capture-state trigger point in. Hence: in
+    // fast-rate mode the position in seconds * interleaved rate must be
+    // halved, and the record length term must also be halved (the full
+    // interleaved record length in pair units). Mixing units here shifted
+    // the triggered capture by half the record - one full window.
     double positionSamples = position * controlsettings.samplerate.current;
     unsigned recordLength = getRecordLength();
     if (isFastRate()) {
-        static int diagCount = 0;
-        if (++diagCount <= 15)
-            qWarning() << "FASTRATE-DIAG-ENC posSec=" << position << "posSamples=" << positionSamples
-                       << "recordLength=" << recordLength << "rate=" << controlsettings.samplerate.current;
+        positionSamples /= specification->channels;
+        recordLength /= specification->channels;
     }
 
     switch (specification->cmdSetPretrigger) {
