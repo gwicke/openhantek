@@ -1185,12 +1185,11 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
         QList<RateWindowCombination> combos = rateWindowCombinations(
             specification, &specification->samplerate.single, &specification->samplerate.multi,
             controlsettings.usedChannels <= 1);
+        // Combos are ordered by rate ascending (window descending), so scan
+        // all of them: keep the shortest window that is >= the requested one.
         const auto *combo = &combos.last();
         for (auto &candidate : combos) {
-            if (candidate.window >= duration) {
-                combo = &candidate;
-                break;
-            }
+            if (candidate.window >= duration && candidate.window < combo->window) combo = &candidate;
         }
         if (controlsettings.samplerate.limits != combo->limits) controlsettings.samplerate.limits = combo->limits;
         if (controlsettings.recordLengthId != combo->recordLengthId) updateRecordLength(combo->recordLengthId);
