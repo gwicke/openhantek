@@ -691,32 +691,44 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
     }
 }
 
-/// \brief Raw (physical) samplerate presets of the given limits: the maximum
-/// rate and the samplerate-ID rates base, base/2 and base/5 - i.e. downsampler
-/// encodings 0, 1, 2 and 5, with no downsampled intermediate rates. Derived
-/// only from the model's ControlSpecification, never per-model values. The
-/// device does not report these; they are hard-coded per model in
-/// models/model*.cpp. Rates are returned without the buffer divider applied;
-/// the caller divides by bufferDividers[recordLengthId].
+/// \brief Samplerate presets of the given limits, ascending: the raw physical
+/// rates (maximum and the samplerate-ID rates base, base/2, base/5 - i.e.
+/// downsampler encodings 0, 1, 2 and 5), followed by coarse 1-2-5-per-decade
+/// downsampler steps (10, 20, 50, 100, ...) down to the model's maximum
+/// downsampler, so the full rate/window range stays reachable without the
+/// thousands of interpolated micro-steps every-integer downsampling caused.
+/// All steps are exact hardware combinations; selection only ever snaps to
+/// this list. Derived only from the model's ControlSpecification, never
+/// per-model values. The device does not report these; they are hard-coded
+/// per model in models/model*.cpp. Rates are returned without the buffer
+/// divider applied; the caller divides by bufferDividers[recordLengthId].
 static QList<double> presetSamplerates(const Dso::ControlSpecification *specification,
                                        const ControlSamplerateLimits *limits) {
     QList<double> rates;
     if (specification->isFixedSamplerateDevice) {
         for (auto &v : specification->fixedSampleRates) rates << v.samplerate;
     } else {
-        rates << limits->max << limits->base << limits->base / 2.0 << limits->base / 5.0;
+        rates << limits->base / 5.0 << limits->base / 2.0 << limits->base << limits->max;
+        // Coarse downsampler decades below base/5 (all even, as the
+        // SETTRIGGERANDSAMPLERATE encoding requires >= 6 even values).
+        for (unsigned d = 10; d <= limits->maxDownsampler; d *= 10) {
+            rates << limits->base / d;
+            if (d * 2 <= limits->maxDownsampler) rates << limits->base / (d * 2.0);
+            if (d * 5 <= limits->maxDownsampler) rates << limits->base / (d * 5.0);
+        }
+        if (limits->maxDownsampler >= 6)
+            rates << limits->base / limits->maxDownsampler;
     }
     std::sort(rates.begin(), rates.end());
     rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
     return rates;
 }
 
-/// \brief Downsampler encoding a preset rate: 0=max, 1=base, 2=base/2, 5=base/5.
+/// \brief Downsampler encoding a preset rate: 0=max, otherwise base/rate
+/// (1=base, 2=base/2, 5=base/5, 10, 20, 50, ... for the coarse steps).
 static unsigned presetDownsampler(const ControlSamplerateLimits *limits, double rate) {
     if (rate >= limits->max) return 0;
-    if (rate >= limits->base) return 1;
-    if (rate >= limits->base / 2.0) return 2;
-    return 5;
+    return (unsigned)llround(limits->base / rate);
 }
 
 double HantekDsoControl::getBestSamplerate(double samplerate, bool fastRate, bool maximum,
@@ -731,8 +743,8 @@ double HantekDsoControl::getBestSamplerate(double samplerate, bool fastRate, boo
     else
         limits = &(specification->samplerate.single);
 
-    // Snap to the raw physical presets only (max, base, base/2, base/5 at the
-    // current buffer divider) - never interpolate via downsampling factors.
+    // Snap to the preset list only (raw rates plus coarse downsampler
+    // decades at the current buffer divider) - never interpolate.
     // maximum=false: smallest preset >= requested (never slower than asked);
     // maximum=true: largest preset <= requested (never faster than the window
     // allows), clamped to the preset range at both ends.
