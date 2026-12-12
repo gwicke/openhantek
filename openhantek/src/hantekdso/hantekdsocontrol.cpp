@@ -981,10 +981,12 @@ static QList<double> achievableSamplerates(const Dso::ControlSpecification *spec
 }
 
 /// \brief Index of the largest (non-Roll) record length of the given limits.
+/// Id 0 is Roll (UINT_MAX), so it must never seed the comparison.
 static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
-    unsigned largest = 0;
-    for (unsigned i = 1; i < limits->recordLengths.size(); ++i)
-        if (limits->recordLengths[i] > limits->recordLengths[largest]) largest = i;
+    unsigned largest = 1;
+    for (unsigned i = 2; i < limits->recordLengths.size(); ++i)
+        if (limits->recordLengths[i] != UINT_MAX && limits->recordLengths[i] > limits->recordLengths[largest])
+            largest = i;
     return largest;
 }
 
@@ -1080,6 +1082,7 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
         unsigned largest = maxRecordLengthId(limits);
         if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
         if (explicitValue && controlsettings.recordLengthId != largest) updateRecordLength(largest);
+        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
 
         // What is the nearest, at least as high samplerate the scope can provide?
         unsigned downsampler = 0;
@@ -1133,6 +1136,7 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
         unsigned largest = maxRecordLengthId(limits);
         if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
         if (explicitValue && controlsettings.recordLengthId != largest) updateRecordLength(largest);
+        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
 
         unsigned recordLength = limits->recordLengths[controlsettings.recordLengthId];
         double maxSamplerate = (recordLength == UINT_MAX) ? limits->max : (double)recordLength / duration;
