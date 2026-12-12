@@ -243,6 +243,7 @@ void HorizontalDock::samplerateSelected(int item) {
     int index = samplerateComboBox->itemData(item).toInt();
     if (index < 0 || index >= combinationRates.size()) return;
     scope->horizontal.samplerate = combinationRates[index];
+    scope->horizontal.combination = index;
     scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Samplerrate;
     emit combinationSelected(index, false);
 }
@@ -253,6 +254,7 @@ void HorizontalDock::timebaseSelected(int item) {
     int index = timeRangeComboBox->itemData(item).toInt();
     if (index < 0 || index >= combinationWindows.size()) return;
     scope->horizontal.timebase = combinationWindows[index] / DIVS_TIME;
+    scope->horizontal.combination = index;
     scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Duration;
     emit combinationSelected(index, true);
 }
@@ -265,6 +267,7 @@ void HorizontalDock::timeRangeEdited(const QString &text) {
     if (!ok || timeRange <= 0) return;
     double timebase = timeRange / DIVS_TIME;
     scope->horizontal.timebase = timebase;
+    scope->horizontal.combination = -1; // free scale: no preset combination
     scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Duration;
     emit timebaseChanged(timebase);
 }

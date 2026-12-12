@@ -88,6 +88,7 @@ void DsoSettings::load() {
     if (store->contains("recordLength")) scope.horizontal.recordLength = store->value("recordLength").toUInt();
     if (store->contains("samplerate")) scope.horizontal.samplerate = store->value("samplerate").toDouble();
     if (store->contains("samplerateSet")) scope.horizontal.samplerateSource = (DsoSettingsScopeHorizontal::SamplerateSource)store->value("samplerateSet").toInt();
+    if (store->contains("combination")) scope.horizontal.combination = store->value("combination").toInt();
     store->endGroup();
     // Trigger
     store->beginGroup("trigger");
@@ -220,6 +221,7 @@ void DsoSettings::save() {
     store->setValue("recordLength", scope.horizontal.recordLength);
     store->setValue("samplerate", scope.horizontal.samplerate);
     store->setValue("samplerateSet", (int)scope.horizontal.samplerateSource);
+    store->setValue("combination", scope.horizontal.combination);
     store->endGroup();
     // Trigger
     store->beginGroup("trigger");

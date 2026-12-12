@@ -68,10 +68,23 @@ void applySettingsToDevice(HantekDsoControl *dsoControl, DsoSettingsScope *scope
         dsoControl->setChannelUsed(channel, mathUsed | scope->anyUsed(channel));
     }
 
-    if (scope->horizontal.samplerateSource == DsoSettingsScopeHorizontal::Samplerrate)
-        dsoControl->setSamplerate(scope->horizontal.samplerate);
-    else
-        dsoControl->setRecordTime(scope->horizontal.timebase * DIVS_TIME);
+    // Restore by combination index when one was saved (exact - no float
+    // round-trips through timebase = window/DIVS_TIME and back); fall back
+    // to the persisted rate/timebase values for older settings, typed Roll
+    // scales, or an index that is out of range for the current channel
+    // configuration's combination list.
+    bool restoredByIndex = false;
+    if (scope->horizontal.combination >= 0) {
+        restoredByIndex = dsoControl->setCombination(scope->horizontal.combination,
+                                                     scope->horizontal.samplerateSource ==
+                                                         DsoSettingsScopeHorizontal::Duration) == Dso::ErrorCode::NONE;
+    }
+    if (!restoredByIndex) {
+        if (scope->horizontal.samplerateSource == DsoSettingsScopeHorizontal::Samplerrate)
+            dsoControl->setSamplerate(scope->horizontal.samplerate);
+        else
+            dsoControl->setRecordTime(scope->horizontal.timebase * DIVS_TIME);
+    }
 
     // The rate/time call above already defaulted to the longest buffer.
     // Restore the saved record length only if it is a finite length of the

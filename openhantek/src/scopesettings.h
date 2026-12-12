@@ -36,6 +36,7 @@ struct DsoSettingsScopeHorizontal {
     double timebase = 1e-3;  ///< Timebase in s/div
     double samplerate = 1e6; ///< The samplerate of the oscilloscope in S
     enum SamplerateSource { Samplerrate, Duration } samplerateSource = Samplerrate;
+    int combination = -1; ///< Selected combination index (rate ascending), -1 = none/value-based
 };
 
 /// \brief Holds the settings for the trigger.
