@@ -242,7 +242,10 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
             &HorizontalDock::setAvailableRecordLengths);
     connect(dsoControl, &HantekDsoControl::samplerateLimitsChanged, horizontalDock,
             &HorizontalDock::setSamplerateLimits);
-    connect(dsoControl, &HantekDsoControl::samplerateSet, horizontalDock, &HorizontalDock::setSamplerateSteps);
+    connect(dsoControl, &HantekDsoControl::samplerateSet, horizontalDock,
+            [horizontalDock](int mode, const QList<double> &steps) { horizontalDock->setSamplerateSteps(mode, steps); });
+    connect(dsoControl, &HantekDsoControl::samplerateStepsChanged, horizontalDock,
+            [horizontalDock](const QList<double> &steps) { horizontalDock->setSamplerateSteps(steps); });
 
     connect(ui->actionOpen, &QAction::triggered, [this]() {
         QString fileName = QFileDialog::getOpenFileName(this, tr("Open file"), "", tr("Settings (*.ini)"));

@@ -206,6 +206,10 @@ class HantekDsoControl : public QObject {
     /// \brief Restore the samplerate/timebase targets after divider updates.
     void restoreTargets();
 
+    /// \brief Select the largest available record length (default buffer).
+    /// The caller re-applies its samplerate/record-time target afterwards.
+    void useLargestRecordLength();
+
     /// \brief Update the minimum and maximum supported samplerate.
     void updateSamplerateLimits();
 
@@ -369,6 +373,8 @@ class HantekDsoControl : public QObject {
     void samplerateLimitsChanged(double minimum, double maximum);
     /// The available samplerate for fixed samplerate devices has changed
     void samplerateSet(int mode, QList<double> sampleSteps);
+    /// The achievable samplerates of the active limits, for spinbox stepping
+    void samplerateStepsChanged(const QList<double> &sampleSteps);
 
     void recordLengthChanged(unsigned long duration); ///< The record length has changed
     void recordTimeChanged(double duration);          ///< The record time duration has changed

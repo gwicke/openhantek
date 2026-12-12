@@ -59,6 +59,8 @@ class HorizontalDock : public QDockWidget {
     /// \param mode The mode value the spin box should accept.
     /// \param steps The steps value the spin box should accept.
     void setSamplerateSteps(int mode, QList<double> sampleSteps);
+    /// rief Offer the achievable samplerates as spinbox steps (mode 1).
+    void setSamplerateSteps(const QList<double> &sampleSteps);
 
   protected:
     void closeEvent(QCloseEvent *event);

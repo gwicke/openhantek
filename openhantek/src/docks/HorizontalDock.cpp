@@ -14,6 +14,7 @@
 #include "dockwindows.h"
 
 #include "scopesettings.h"
+#include "viewconstants.h"
 #include "sispinbox.h"
 #include "utils/printutils.h"
 
@@ -36,13 +37,13 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
 
     timebaseSteps << 1.0 << 2.0 << 4.0 << 10.0;
 
-    this->timebaseLabel = new QLabel(tr("Timebase"));
+    this->timebaseLabel = new QLabel(tr("Time range"));
     this->timebaseSiSpinBox = new SiSpinBox(UNIT_SECONDS);
     this->timebaseSiSpinBox->setSteps(timebaseSteps);
     this->timebaseSiSpinBox->setMinimum(1e-9);
     this->timebaseSiSpinBox->setMaximum(3.6e3);
 
-    this->frequencybaseLabel = new QLabel(tr("Frequencybase"));
+    this->frequencybaseLabel = new QLabel(tr("Frequency range"));
     this->frequencybaseSiSpinBox = new SiSpinBox(UNIT_HERTZ);
     this->frequencybaseSiSpinBox->setMinimum(1.0);
     this->frequencybaseSiSpinBox->setMaximum(100e6);
@@ -97,7 +98,8 @@ void HorizontalDock::closeEvent(QCloseEvent *event) {
 
 void HorizontalDock::setFrequencybase(double frequencybase) {
     QSignalBlocker blocker(frequencybaseSiSpinBox);
-    frequencybaseSiSpinBox->setValue(frequencybase);
+    // Spinbox presents the full horizontal window, not the per-division step.
+    frequencybaseSiSpinBox->setValue(frequencybase * DIVS_TIME);
 }
 
 void HorizontalDock::setSamplerate(double samplerate) {
@@ -106,6 +108,8 @@ void HorizontalDock::setSamplerate(double samplerate) {
 }
 
 double HorizontalDock::setTimebase(double timebase) {
+    // Spinbox presents the full horizontal window, not the per-division step.
+    timebase *= DIVS_TIME;
     QSignalBlocker blocker(timebaseSiSpinBox);
     // timebaseSteps are repeated in each decade
     double decade = pow(10, floor(log10(timebase)));
@@ -154,7 +158,19 @@ void HorizontalDock::setAvailableRecordLengths(const std::vector<unsigned> &reco
         addRecordLength(recordLengthComboBox, recordLength);
     }
 
-    setRecordLength(scope->horizontal.recordLength);
+    // Default to the longest available capture (largest finite length).
+    unsigned largest = UINT_MAX;
+    for (auto recordLength : recordLengths)
+        if (recordLength != UINT_MAX && (largest == UINT_MAX || recordLength > largest)) largest = recordLength;
+    if (largest != UINT_MAX)
+        setRecordLength(largest);
+    else
+        setRecordLength(scope->horizontal.recordLength);
+}
+
+void HorizontalDock::setSamplerateSteps(const QList<double> &sampleSteps) {
+    if (sampleSteps.isEmpty()) return;
+    setSamplerateSteps(1, sampleSteps);
 }
 
 void HorizontalDock::setSamplerateLimits(double minimum, double maximum) {
@@ -178,7 +194,8 @@ void HorizontalDock::setSamplerateSteps(int mode, QList<double> steps) {
 
 /// \brief Called when the frequencybase spinbox changes its value.
 /// \param frequencybase The frequencybase in hertz.
-void HorizontalDock::frequencybaseSelected(double frequencybase) {
+void HorizontalDock::frequencybaseSelected(double frequencyRange) {
+    double frequencybase = frequencyRange / DIVS_TIME;
     scope->horizontal.frequencybase = frequencybase;
     emit frequencybaseChanged(frequencybase);
 }
@@ -193,7 +210,8 @@ void HorizontalDock::samplerateSelected(double samplerate) {
 
 /// \brief Called when the timebase spinbox changes its value.
 /// \param timebase The timebase in seconds.
-void HorizontalDock::timebaseSelected(double timebase) {
+void HorizontalDock::timebaseSelected(double timeRange) {
+    double timebase = timeRange / DIVS_TIME;
     scope->horizontal.timebase = timebase;
     scope->horizontal.samplerateSource = DsoSettingsScopeHorizontal::Duration;
     emit timebaseChanged(timebase);

@@ -55,13 +55,13 @@ bool LegacyExportDrawer::exportSamples(const PPresult *result, QPaintDevice* pai
         painter.drawText(QRectF(lineHeight * 10 + stretchBase, 0, stretchBase, lineHeight),
                          valueToString(settings->scope.horizontal.samplerate, UNIT_SAMPLES) + tr("/s"),
                          QTextOption(Qt::AlignRight));
-        // Print timebase
+        // Print time range (full window)
         painter.drawText(QRectF(lineHeight * 10 + stretchBase * 2, 0, stretchBase, lineHeight),
-                         valueToString(settings->scope.horizontal.timebase, UNIT_SECONDS, 0) + tr("/div"),
+                         valueToString(settings->scope.horizontal.timebase * DIVS_TIME, UNIT_SECONDS, 0),
                          QTextOption(Qt::AlignRight));
-        // Print frequencybase
+        // Print frequency range (full window)
         painter.drawText(QRectF(lineHeight * 10 + stretchBase * 3, 0, stretchBase, lineHeight),
-                         valueToString(settings->scope.horizontal.frequencybase, UNIT_HERTZ, 0) + tr("/div"),
+                         valueToString(settings->scope.horizontal.frequencybase * DIVS_TIME, UNIT_HERTZ, 0),
                          QTextOption(Qt::AlignRight));
 
         // Draw the measurement table
@@ -135,11 +135,10 @@ bool LegacyExportDrawer::exportSamples(const PPresult *result, QPaintDevice* pai
                              valueToString(1.0 / time, UNIT_HERTZ, 4), QTextOption(Qt::AlignRight));
 
             painter.drawText(QRectF(lineHeight * 10 + stretchBase * 2, top, stretchBase, lineHeight),
-                             valueToString(time / DIVS_TIME, UNIT_SECONDS, 3) + tr("/div"),
+                             valueToString(time, UNIT_SECONDS, 3),
                              QTextOption(Qt::AlignRight));
             painter.drawText(QRectF(lineHeight * 10 + stretchBase * 3, top, stretchBase, lineHeight),
-                             valueToString(divs * settings->scope.horizontal.frequencybase / DIVS_TIME, UNIT_HERTZ, 3) +
-                                 tr("/div"),
+                             valueToString(divs * settings->scope.horizontal.frequencybase, UNIT_HERTZ, 3),
                              QTextOption(Qt::AlignRight));
         } else {
             scopeHeight = (double)paintDevice->height() - (channelCount + 4) * lineHeight;

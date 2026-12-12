@@ -709,7 +709,7 @@ double HantekDsoControl::getBestSamplerate(double samplerate, bool fastRate, boo
     double bestDownsampler = limits->base / specification->bufferDividers[controlsettings.recordLengthId] / samplerate;
     // Base samplerate sufficient, or is the maximum better?
     if (bestDownsampler < 1.0 &&
-        (samplerate <= limits->max / specification->bufferDividers[controlsettings.recordLengthId] || !maximum)) {
+        (!maximum || samplerate >= limits->max / specification->bufferDividers[controlsettings.recordLengthId])) {
         bestDownsampler = 0.0;
         bestSamplerate = limits->max / specification->bufferDividers[controlsettings.recordLengthId];
     } else {
@@ -871,7 +871,7 @@ unsigned HantekDsoControl::updateSamplerate(unsigned downsampler, bool fastRate)
         // Store downsampling factor
         commandSetTriggerAndSamplerate->setDownsampler(downsamplerValue);
         // Set fast rate when used
-        commandSetTriggerAndSamplerate->setFastRate(false /*fastRate*/);
+        commandSetTriggerAndSamplerate->setFastRate(fastRate);
 
         break;
     }
@@ -951,6 +951,24 @@ void HantekDsoControl::restoreTargets() {
         this->setRecordTime();
 }
 
+/// \brief Index of the largest (non-Roll) record length of the given limits.
+static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
+    unsigned largest = 0;
+    for (unsigned i = 1; i < limits->recordLengths.size(); ++i)
+        if (limits->recordLengths[i] > limits->recordLengths[largest]) largest = i;
+    return largest;
+}
+
+/// \brief Apply the largest available record length (the default buffer size).
+void HantekDsoControl::useLargestRecordLength() {
+    // Id 0 is Roll mode (buffer divider 1000 on all models); the longest
+    // triggered capture is the largest finite record length.
+    unsigned largest = maxRecordLengthId(controlsettings.samplerate.limits);
+    if (largest != controlsettings.recordLengthId) {
+        this->updateRecordLength(largest);
+    }
+}
+
 void HantekDsoControl::updateSamplerateLimits() {
     if (specification->isFixedSamplerateDevice) {
         QList<double> sampleSteps;
@@ -965,6 +983,26 @@ void HantekDsoControl::updateSamplerateLimits() {
 
         emit samplerateLimitsChanged(min / specification->bufferDividers[controlsettings.recordLengthId],
                                      max / specification->bufferDividers[controlsettings.recordLengthId]);
+
+        // Offer the rates the selected limits can actually produce as spinbox
+        // steps (max, base, base/2, base/5, then even downsamplers). The 1-2-5-10
+        // stepping alone skips e.g. 75 MS/s (DSO-2150 single/max) and 150 MS/s.
+        QList<double> steps;
+        const auto *limits = controlsettings.samplerate.limits;
+        double divider = specification->bufferDividers[controlsettings.recordLengthId];
+        if (limits->max > limits->base) steps << limits->max / divider;
+        steps << limits->base / divider;
+        if (specification->cmdSetSamplerate == BulkCode::SETTRIGGERANDSAMPLERATE) {
+            steps << limits->base / 2.0 / divider << limits->base / 5.0 / divider;
+            for (unsigned d = 6; d <= 20; d += 2) steps << limits->base / d / divider;
+        } else {
+            steps << limits->base / 2.0 / divider << limits->base / 4.0 / divider
+                  << limits->base / 5.0 / divider << limits->base / 8.0 / divider
+                  << limits->base / 10.0 / divider;
+        }
+        std::sort(steps.begin(), steps.end());
+        steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+        emit samplerateStepsChanged(steps);
     }
 }
 
@@ -983,6 +1021,7 @@ Dso::ErrorCode HantekDsoControl::setRecordLength(unsigned index) {
 Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
     if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
 
+    bool explicitValue = samplerate != 0.0;
     if (samplerate == 0.0) {
         samplerate = controlsettings.samplerate.target.samplerate;
     } else {
@@ -991,11 +1030,17 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
     }
 
     if (!specification->isSoftwareTriggerDevice) {
-        // When possible, enable fast rate if it is required to reach the requested
-        // samplerate
+        // Default to the longest capture whenever the rate is (re)selected.
         bool fastRate = (controlsettings.usedChannels <= 1) &&
-                        (samplerate > specification->samplerate.single.max /
-                                          specification->bufferDividers[controlsettings.recordLengthId]);
+                        (samplerate > specification->samplerate.single.max);
+
+        // Largest buffer of the limits that will be active; updateRecordLength
+        // writes the hardware record-length field and (on divider change)
+        // re-applies the previous target, which this call then supersedes.
+        const auto *limits = fastRate ? &specification->samplerate.multi : &specification->samplerate.single;
+        unsigned largest = maxRecordLengthId(limits);
+        if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
+        if (explicitValue && controlsettings.recordLengthId != largest) updateRecordLength(largest);
 
         // What is the nearest, at least as high samplerate the scope can provide?
         unsigned downsampler = 0;
@@ -1005,6 +1050,7 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
         if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
             return Dso::ErrorCode::PARAMETER;
         else {
+            emit recordLengthChanged(getRecordLength());
             return Dso::ErrorCode::NONE;
         }
     } else {
@@ -1028,6 +1074,7 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
 Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
     if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
 
+    bool explicitValue = duration != 0.0;
     if (duration == 0.0) {
         duration = controlsettings.samplerate.target.duration;
     } else {
@@ -1036,24 +1083,31 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
     }
 
     if (!specification->isFixedSamplerateDevice) {
-        // Calculate the maximum samplerate that would still provide the requested
-        // duration
-        double maxSamplerate =
-            (double)specification->samplerate.single.recordLengths[controlsettings.recordLengthId] / duration;
+        // Default to the longest capture whenever the window is (re)selected.
+        // Fast (interleaved, both buffers) rate is reachable in single-channel
+        // use and is required to fill short windows; a longer window keeps the
+        // fast-rate buffers but downsamples, so one channel's samples fill the
+        // window instead of a fixed burst being visually stretched.
+        bool fastRate = controlsettings.usedChannels <= 1;
 
-        // When possible, enable fast rate if the record time can't be set that low
-        // to improve resolution
-        bool fastRate = (controlsettings.usedChannels <= 1) &&
-                        (maxSamplerate >= specification->samplerate.multi.base /
-                                              specification->bufferDividers[controlsettings.recordLengthId]);
+        const auto *limits = fastRate ? &specification->samplerate.multi : &specification->samplerate.single;
+        unsigned largest = maxRecordLengthId(limits);
+        if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
+        if (explicitValue && controlsettings.recordLengthId != largest) updateRecordLength(largest);
 
-        // What is the nearest, at most as high samplerate the scope can provide?
-        unsigned downsampler = 0;
+        unsigned recordLength = limits->recordLengths[controlsettings.recordLengthId];
+        double maxSamplerate = (recordLength == UINT_MAX) ? limits->max : (double)recordLength / duration;
+
+        // What is the nearest, at most as high samplerate the scope can provide
+        // that still fills the requested window?
+        unsigned downsampler = 1;
+        getBestSamplerate(maxSamplerate, fastRate, true, &(downsampler));
 
         // Set the calculated samplerate
         if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
             return Dso::ErrorCode::PARAMETER;
         else {
+            emit recordLengthChanged(getRecordLength());
             return Dso::ErrorCode::NONE;
         }
     } else {
