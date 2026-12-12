@@ -1199,9 +1199,14 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
         // Combos are ordered by rate ascending (window descending): start
         // from the longest window (clamp target) and keep the shortest
         // window that is still >= the requested one.
+        // The dock round-trips the window through timebase = window/DIVS_TIME
+        // and back (xDIVS), which can land a rounding step above the exact
+        // list value; a 1e-9 relative tolerance (far below the >= 20% spacing
+        // between combinations) keeps an exact pick from snapping up one
+        // combination - which made shortening the window by one step a no-op.
         const auto *combo = &combos.first();
         for (auto &candidate : combos) {
-            if (candidate.window >= duration && candidate.window < combo->window) combo = &candidate;
+            if (candidate.window >= duration * (1.0 - 1e-9) && candidate.window < combo->window) combo = &candidate;
         }
         if (controlsettings.samplerate.limits != combo->limits) controlsettings.samplerate.limits = combo->limits;
         if (controlsettings.recordLengthId != combo->recordLengthId) updateRecordLength(combo->recordLengthId);
