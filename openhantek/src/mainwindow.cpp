@@ -161,9 +161,9 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
                 this->dsoWidget->updateTimebase(settings->scope.horizontal.timebase);
             });
     connect(dsoControl, &HantekDsoControl::samplerateChanged, [this, horizontalDock](double samplerate) {
-        if (mSettings->scope.horizontal.samplerateSource == DsoSettingsScopeHorizontal::Duration &&
-            mSettings->scope.horizontal.recordLength != UINT_MAX) {
-            // The timebase was set, let's adapt the samplerate accordingly
+        if (mSettings->scope.horizontal.recordLength != UINT_MAX) {
+            // Always show the device's actual (snapped) rate, whichever
+            // selector was touched last - both walk the same combinations.
             mSettings->scope.horizontal.samplerate = samplerate;
             horizontalDock->setSamplerate(samplerate);
             dsoWidget->updateSamplerate(samplerate);

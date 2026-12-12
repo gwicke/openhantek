@@ -117,16 +117,10 @@ double HorizontalDock::setTimebase(double timebase) {
     // The value is set exactly: callers pass recordTime/DIVS_TIME, so the full
     // capture fills the screen. (In Roll mode this remains a free scale.)
     QSignalBlocker blocker(timebaseSiSpinBox);
-    double timeRange = timebase * DIVS_TIME;
-    if (timeRangeSteps.isEmpty()) {
-        timebaseSiSpinBox->setValue(timeRange);
-    } else {
-        // Show the nearest exact window for this buffer/rate combination.
-        double nearest = timeRangeSteps.first();
-        for (double step : timeRangeSteps)
-            if (fabs(step - timeRange) < fabs(nearest - timeRange)) nearest = step;
-        timebaseSiSpinBox->setValue(nearest);
-    }
+    // Always show/return the exact value: the time scale is the actual record
+    // time. Stepping from here lands on the neighbouring list combination
+    // (SiSpinBox locates neighbours of the current value in mode 1).
+    timebaseSiSpinBox->setValue(timebase * DIVS_TIME);
     return timebaseSiSpinBox->value() / DIVS_TIME;
 }
 

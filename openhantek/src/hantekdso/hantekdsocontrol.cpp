@@ -964,6 +964,59 @@ static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
     return largest;
 }
 
+/// \brief One selectable (rate, window) combination for a buffer: rate_i with
+/// window_i = recordLength/rate_i. Both horizontal selectors walk this single
+/// ordered list (rates ascending = windows descending), so stepping either
+/// one moves exactly one combination, with the paired value following.
+struct RateWindowCombination {
+    const ControlSamplerateLimits *limits;
+    unsigned recordLengthId;
+    unsigned recordLength;
+    double rate;
+    double window;
+};
+
+/// \brief All combinations for the active limits at their largest buffer -
+/// the buffer explicit rate/window selections default to. In single-channel
+/// use both limit sets are relevant, but combinations are deduplicated by
+/// window (keeping the faster rate): e.g. on the DSO-2150 every single-channel
+/// window equals a multi-channel one at twice the rate and half the buffer,
+/// so single-only rates like 25MS/s must not appear as extra steps.
+static QList<RateWindowCombination> rateWindowCombinations(const Dso::ControlSpecification *specification,
+                                                           const ControlSamplerateLimits *single,
+                                                           const ControlSamplerateLimits *multi, bool bothLimits) {
+    QList<RateWindowCombination> combos;
+    auto addLimits = [&](const ControlSamplerateLimits *limits) {
+        unsigned bufferId = maxRecordLengthId(limits);
+        double divider = specification->bufferDividers[bufferId];
+        unsigned recLen = limits->recordLengths[bufferId];
+        if (recLen == UINT_MAX) return;
+        for (double preset : presetSamplerates(specification, limits)) {
+            double rate = preset / divider;
+            combos.append({limits, bufferId, recLen, rate, recLen / rate});
+        }
+    };
+    if (bothLimits) {
+        addLimits(multi); // first: wins window ties (faster rate, interleaved)
+        addLimits(single);
+    } else {
+        addLimits(single);
+    }
+    std::sort(combos.begin(), combos.end(),
+              [](const RateWindowCombination &a, const RateWindowCombination &b) { return a.rate < b.rate; });
+    // Dedupe by window, keeping the highest rate for each window.
+    QList<RateWindowCombination> deduped;
+    for (auto &combo : combos) {
+        bool duplicate = false;
+        for (auto &kept : deduped)
+            if (fabs(kept.window - combo.window) <= 1e-12 * combo.window) duplicate = true;
+        if (!duplicate) deduped.append(combo);
+    }
+    std::sort(deduped.begin(), deduped.end(),
+              [](const RateWindowCombination &a, const RateWindowCombination &b) { return a.rate < b.rate; });
+    return deduped;
+}
+
 /// \brief Apply the largest available record length (the default buffer size).
 void HantekDsoControl::useLargestRecordLength() {
     // Id 0 is Roll mode (buffer divider 1000 on all models); the longest
@@ -992,34 +1045,21 @@ void HantekDsoControl::updateSamplerateLimits() {
     } else {
         // Works only if the minimum samplerate for normal mode is lower than for fast
         // rate mode, which is the case for all models
-        // Offer only the raw preset rates (no downsampled intermediates) as
-        // spinbox steps, and the exact windows recordLength/preset for the
-        // active buffer. In single-channel use both limit sets are reachable
-        // (selecting a rate above single.max switches limits), so union their
-        // presets/windows, each with its own largest buffer; with two channels
-        // only the single-channel presets apply. In Roll mode there is no
-        // finite window, so no time-range steps are offered.
+        // Both selectors walk one shared combination list for the active
+        // buffer(s): rates ascending, windows descending, strictly paired.
+        QList<RateWindowCombination> combos = rateWindowCombinations(
+            specification, &specification->samplerate.single, &specification->samplerate.multi,
+            controlsettings.usedChannels <= 1);
         QList<double> steps;
         QList<double> windows;
-        auto addPresets = [&](const ControlSamplerateLimits *lims, unsigned bufferId) {
-            double divider = specification->bufferDividers[bufferId];
-            unsigned recLen = lims->recordLengths[bufferId];
-            for (double preset : presetSamplerates(specification, lims)) {
-                steps << preset / divider;
-                if (recLen != UINT_MAX) windows << recLen / (preset / divider);
-            }
-        };
-        if (controlsettings.usedChannels <= 1) {
-            addPresets(&specification->samplerate.multi, maxRecordLengthId(&specification->samplerate.multi));
-            addPresets(&specification->samplerate.single, maxRecordLengthId(&specification->samplerate.single));
-        } else {
-            addPresets(&specification->samplerate.single, controlsettings.recordLengthId);
+        steps.reserve(combos.size());
+        windows.reserve(combos.size());
+        for (auto &combo : combos) {
+            steps << combo.rate;
+            windows << combo.window;
         }
-        std::sort(steps.begin(), steps.end());
-        steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
         std::sort(windows.begin(), windows.end());
-        windows.erase(std::unique(windows.begin(), windows.end()), windows.end());
-        if (getRecordLength() == UINT_MAX) windows.clear();
+        if (getRecordLength() == UINT_MAX) windows.clear(); // Roll: free scale
         emit samplerateLimitsChanged(steps.first(), steps.last());
         emit samplerateStepsChanged(steps);
         emit timeRangeStepsChanged(windows);
@@ -1050,30 +1090,43 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
     }
 
     if (!specification->isSoftwareTriggerDevice) {
-        // Default to the longest capture whenever the rate is (re)selected.
-        bool fastRate = (controlsettings.usedChannels <= 1) &&
-                        (samplerate > specification->samplerate.single.max);
-
-        // Largest buffer of the limits that will be active; updateRecordLength
-        // writes the hardware record-length field and (on divider change)
-        // re-applies the previous target, which this call then supersedes.
-        const auto *limits = fastRate ? &specification->samplerate.multi : &specification->samplerate.single;
-        unsigned largest = maxRecordLengthId(limits);
-        if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
-        if (explicitValue && controlsettings.recordLengthId != largest) updateRecordLength(largest);
-        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
-
-        // What is the nearest, at least as high samplerate the scope can provide?
-        unsigned downsampler = 0;
-        getBestSamplerate(samplerate, fastRate, false, &(downsampler));
-
-        // Set the calculated samplerate
-        if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
-            return Dso::ErrorCode::PARAMETER;
-        else {
+        if (!explicitValue) {
+            // Restore at the current buffer: keep the rate, adjust only the
+            // downsampler (buffer was changed explicitly via setRecordLength).
+            bool fastRate = (controlsettings.usedChannels <= 1) &&
+                            (samplerate > specification->samplerate.single.max);
+            unsigned downsampler = 0;
+            getBestSamplerate(samplerate, fastRate, false, &(downsampler));
+            if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
+                return Dso::ErrorCode::PARAMETER;
             emit recordLengthChanged(getRecordLength());
             return Dso::ErrorCode::NONE;
         }
+
+        // Walk the shared combination list: smallest rate >= requested
+        // (clamped to the fastest combination), applied wholesale - its
+        // limits, its (largest) buffer and its exact rate.
+        QList<RateWindowCombination> combos = rateWindowCombinations(
+            specification, &specification->samplerate.single, &specification->samplerate.multi,
+            controlsettings.usedChannels <= 1);
+        const auto *combo = &combos.last();
+        for (auto &candidate : combos) {
+            if (candidate.rate >= samplerate) {
+                combo = &candidate;
+                break;
+            }
+        }
+        if (controlsettings.samplerate.limits != combo->limits) controlsettings.samplerate.limits = combo->limits;
+        if (controlsettings.recordLengthId != combo->recordLengthId) updateRecordLength(combo->recordLengthId);
+        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
+
+        bool fastRate = combo->limits == &specification->samplerate.multi;
+        unsigned downsampler = presetDownsampler(combo->limits, combo->rate *
+                                   specification->bufferDividers[combo->recordLengthId]);
+        if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
+            return Dso::ErrorCode::PARAMETER;
+        emit recordLengthChanged(getRecordLength());
+        return Dso::ErrorCode::NONE;
     } else {
         unsigned sampleId = specification->fixedSampleRates.size() - 1;
         for (unsigned id = 0; id < specification->fixedSampleRates.size(); ++id) {
@@ -1109,34 +1162,47 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
     }
 
     if (!specification->isFixedSamplerateDevice) {
-        // Default to the longest capture whenever the window is (re)selected.
-        // Fast (interleaved, both buffers) rate is reachable in single-channel
-        // use and is required to fill short windows; a longer window keeps the
-        // fast-rate buffers but downsamples, so one channel's samples fill the
-        // window instead of a fixed burst being visually stretched.
-        bool fastRate = controlsettings.usedChannels <= 1;
-
-        const auto *limits = fastRate ? &specification->samplerate.multi : &specification->samplerate.single;
-        unsigned largest = maxRecordLengthId(limits);
-        if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
-        if (explicitValue && controlsettings.recordLengthId != largest) updateRecordLength(largest);
-        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
-
-        unsigned recordLength = limits->recordLengths[controlsettings.recordLengthId];
-        double maxSamplerate = (recordLength == UINT_MAX) ? limits->max : (double)recordLength / duration;
-
-        // What is the nearest, at most as high samplerate the scope can provide
-        // that still fills the requested window?
-        unsigned downsampler = 1;
-        getBestSamplerate(maxSamplerate, fastRate, true, &(downsampler));
-
-        // Set the calculated samplerate
-        if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
-            return Dso::ErrorCode::PARAMETER;
-        else {
+        if (!explicitValue) {
+            // Restore at the current buffer (see setSamplerate()): keep the
+            // requested duration as closely as this buffer allows.
+            bool fastRate = controlsettings.usedChannels <= 1;
+            const auto *limits = fastRate ? &specification->samplerate.multi : &specification->samplerate.single;
+            if (controlsettings.samplerate.limits != limits) controlsettings.samplerate.limits = limits;
+            unsigned recordLength = limits->recordLengths[controlsettings.recordLengthId];
+            double maxSamplerate = (recordLength == UINT_MAX) ? limits->max : (double)recordLength / duration;
+            unsigned downsampler = 1;
+            getBestSamplerate(maxSamplerate, fastRate, true, &(downsampler));
+            if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
+                return Dso::ErrorCode::PARAMETER;
             emit recordLengthChanged(getRecordLength());
             return Dso::ErrorCode::NONE;
         }
+
+        // Walk the shared combination list: the shortest window >= requested
+        // (clamped to the longest combination), applied wholesale - its
+        // limits, its (largest) buffer and its exact paired rate. Stepping
+        // the window up/down therefore moves exactly one combination.
+        QList<RateWindowCombination> combos = rateWindowCombinations(
+            specification, &specification->samplerate.single, &specification->samplerate.multi,
+            controlsettings.usedChannels <= 1);
+        const auto *combo = &combos.last();
+        for (auto &candidate : combos) {
+            if (candidate.window >= duration) {
+                combo = &candidate;
+                break;
+            }
+        }
+        if (controlsettings.samplerate.limits != combo->limits) controlsettings.samplerate.limits = combo->limits;
+        if (controlsettings.recordLengthId != combo->recordLengthId) updateRecordLength(combo->recordLengthId);
+        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
+
+        bool fastRate = combo->limits == &specification->samplerate.multi;
+        unsigned downsampler = presetDownsampler(combo->limits, combo->rate *
+                                   specification->bufferDividers[combo->recordLengthId]);
+        if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
+            return Dso::ErrorCode::PARAMETER;
+        emit recordLengthChanged(getRecordLength());
+        return Dso::ErrorCode::NONE;
     } else {
         // For now - we go for the 10240 size sampling - the other seems not to be supported
         // Find highest samplerate using less than 10240 samples to obtain our duration.
