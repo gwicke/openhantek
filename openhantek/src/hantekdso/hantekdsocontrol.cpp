@@ -691,12 +691,38 @@ void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> 
     }
 }
 
+/// \brief Raw (physical) samplerate presets of the given limits: the maximum
+/// rate and the samplerate-ID rates base, base/2 and base/5 - i.e. downsampler
+/// encodings 0, 1, 2 and 5, with no downsampled intermediate rates. Derived
+/// only from the model's ControlSpecification, never per-model values. The
+/// device does not report these; they are hard-coded per model in
+/// models/model*.cpp. Rates are returned without the buffer divider applied;
+/// the caller divides by bufferDividers[recordLengthId].
+static QList<double> presetSamplerates(const Dso::ControlSpecification *specification,
+                                       const ControlSamplerateLimits *limits) {
+    QList<double> rates;
+    if (specification->isFixedSamplerateDevice) {
+        for (auto &v : specification->fixedSampleRates) rates << v.samplerate;
+    } else {
+        rates << limits->max << limits->base << limits->base / 2.0 << limits->base / 5.0;
+    }
+    std::sort(rates.begin(), rates.end());
+    rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
+    return rates;
+}
+
+/// \brief Downsampler encoding a preset rate: 0=max, 1=base, 2=base/2, 5=base/5.
+static unsigned presetDownsampler(const ControlSamplerateLimits *limits, double rate) {
+    if (rate >= limits->max) return 0;
+    if (rate >= limits->base) return 1;
+    if (rate >= limits->base / 2.0) return 2;
+    return 5;
+}
+
 double HantekDsoControl::getBestSamplerate(double samplerate, bool fastRate, bool maximum,
                                            unsigned *downsampler) const {
     // Abort if the input value is invalid
     if (samplerate <= 0.0) return 0.0;
-
-    double bestSamplerate = 0.0;
 
     // Get samplerate specifications for this mode and model
     const ControlSamplerateLimits *limits;
@@ -705,73 +731,28 @@ double HantekDsoControl::getBestSamplerate(double samplerate, bool fastRate, boo
     else
         limits = &(specification->samplerate.single);
 
-    // Get downsampling factor that would provide the requested rate
-    double bestDownsampler = limits->base / specification->bufferDividers[controlsettings.recordLengthId] / samplerate;
-    // Base samplerate sufficient, or is the maximum better?
-    if (bestDownsampler < 1.0 &&
-        (!maximum || samplerate >= limits->max / specification->bufferDividers[controlsettings.recordLengthId])) {
-        bestDownsampler = 0.0;
-        bestSamplerate = limits->max / specification->bufferDividers[controlsettings.recordLengthId];
+    // Snap to the raw physical presets only (max, base, base/2, base/5 at the
+    // current buffer divider) - never interpolate via downsampling factors.
+    // maximum=false: smallest preset >= requested (never slower than asked);
+    // maximum=true: largest preset <= requested (never faster than the window
+    // allows), clamped to the preset range at both ends.
+    double divider = specification->bufferDividers[controlsettings.recordLengthId];
+    QList<double> presets = presetSamplerates(specification, limits);
+    double bestSamplerate = presets.first() / divider;
+    if (maximum) {
+        for (double preset : presets)
+            if (preset / divider <= samplerate) bestSamplerate = preset / divider;
     } else {
-        switch (specification->cmdSetSamplerate) {
-        case BulkCode::SETTRIGGERANDSAMPLERATE:
-            // DSO-2090 supports the downsampling factors 1, 2, 4 and 5 using
-            // valueFast or all even values above using valueSlow
-            if ((maximum && bestDownsampler <= 5.0) || (!maximum && bestDownsampler < 6.0)) {
-                // valueFast is used
-                if (maximum) {
-                    // The samplerate shall not be higher, so we round up
-                    bestDownsampler = ceil(bestDownsampler);
-                    if (bestDownsampler > 2.0) // 3 and 4 not possible with the DSO-2090
-                        bestDownsampler = 5.0;
-                } else {
-                    // The samplerate shall not be lower, so we round down
-                    bestDownsampler = floor(bestDownsampler);
-                    if (bestDownsampler > 2.0 && bestDownsampler < 5.0) // 3 and 4 not possible with the DSO-2090
-                        bestDownsampler = 2.0;
-                }
-            } else {
-                // valueSlow is used
-                if (maximum) {
-                    bestDownsampler = ceil(bestDownsampler / 2.0) * 2.0; // Round up to next even value
-                } else {
-                    bestDownsampler = floor(bestDownsampler / 2.0) * 2.0; // Round down to next even value
-                }
-                if (bestDownsampler > 2.0 * 0x10001) // Check for overflow
-                    bestDownsampler = 2.0 * 0x10001;
+        bestSamplerate = presets.last() / divider;
+        for (double preset : presets) {
+            if (preset / divider >= samplerate) {
+                bestSamplerate = preset / divider;
+                break;
             }
-            break;
-
-        case BulkCode::CSETTRIGGERORSAMPLERATE:
-            // DSO-5200 may not supports all downsampling factors, requires testing
-            if (maximum) {
-                bestDownsampler = ceil(bestDownsampler); // Round up to next integer value
-            } else {
-                bestDownsampler = floor(bestDownsampler); // Round down to next integer value
-            }
-            break;
-
-        case BulkCode::ESETTRIGGERORSAMPLERATE:
-            // DSO-2250 doesn't have a fast value, so it supports all downsampling
-            // factors
-            if (maximum) {
-                bestDownsampler = ceil(bestDownsampler); // Round up to next integer value
-            } else {
-                bestDownsampler = floor(bestDownsampler); // Round down to next integer value
-            }
-            break;
-
-        default:
-            return 0.0;
         }
-
-        // Limit maximum downsampler value to avoid overflows in the sent commands
-        if (bestDownsampler > limits->maxDownsampler) bestDownsampler = limits->maxDownsampler;
-
-        bestSamplerate = limits->base / bestDownsampler / specification->bufferDividers[controlsettings.recordLengthId];
     }
 
-    if (downsampler) *downsampler = (unsigned)bestDownsampler;
+    if (downsampler) *downsampler = presetDownsampler(limits, bestSamplerate * divider);
     return bestSamplerate;
 }
 
@@ -961,35 +942,6 @@ void HantekDsoControl::restoreTargets() {
         this->setRecordTime();
 }
 
-/// \brief All samplerates the active limits can actually produce at the current
-/// buffer divider, sorted ascending. Mirrors the downsampler encoding of
-/// getBestSamplerate()/updateSamplerate() per protocol family - derived only
-/// from the model's ControlSpecification, never per-model values. The device
-/// does not report these; they are hard-coded per model in models/model*.cpp.
-static QList<double> achievableSamplerates(const Dso::ControlSpecification *specification,
-                                           const ControlSamplerateLimits *limits, double bufferDivider) {
-    QList<double> rates;
-    if (specification->isFixedSamplerateDevice) {
-        for (auto &v : specification->fixedSampleRates) rates << v.samplerate;
-    } else {
-        rates << limits->max / bufferDivider;
-        if (specification->cmdSetSamplerate == BulkCode::SETTRIGGERANDSAMPLERATE) {
-            // Samplerate IDs base, base/2, base/5, then even downsamplers >= 6
-            rates << limits->base / bufferDivider << limits->base / 2.0 / bufferDivider
-                  << limits->base / 5.0 / bufferDivider;
-            for (unsigned d = 6; d <= limits->maxDownsampler; d += 2)
-                rates << limits->base / d / bufferDivider;
-        } else {
-            // 5200/2250: every integer downsampler
-            for (unsigned d = 1; d <= limits->maxDownsampler; ++d)
-                rates << limits->base / d / bufferDivider;
-        }
-    }
-    std::sort(rates.begin(), rates.end());
-    rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
-    return rates;
-}
-
 /// \brief Index of the largest (non-Roll) record length of the given limits.
 /// Id 0 is Roll (UINT_MAX), so it must never seed the comparison.
 static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
@@ -1028,29 +980,36 @@ void HantekDsoControl::updateSamplerateLimits() {
     } else {
         // Works only if the minimum samplerate for normal mode is lower than for fast
         // rate mode, which is the case for all models
-        const double min =
-            (double)specification->samplerate.single.base / specification->samplerate.single.maxDownsampler;
-        const double max = getMaxSamplerate();
-
-        emit samplerateLimitsChanged(min / specification->bufferDividers[controlsettings.recordLengthId],
-                                     max / specification->bufferDividers[controlsettings.recordLengthId]);
-
-        // Offer exactly the rates/windows this buffer can produce (see
-        // achievableSamplerates): spinbox steps, and the time-range steps
-        // recordLength/rate for the current (finite) record length. In Roll
-        // mode there is no finite window, so no time-range steps are offered.
-        QList<double> steps = achievableSamplerates(specification, controlsettings.samplerate.limits,
-                                                    specification->bufferDividers[controlsettings.recordLengthId]);
-        emit samplerateStepsChanged(steps);
-
+        // Offer only the raw preset rates (no downsampled intermediates) as
+        // spinbox steps, and the exact windows recordLength/preset for the
+        // active buffer. In single-channel use both limit sets are reachable
+        // (selecting a rate above single.max switches limits), so union their
+        // presets/windows, each with its own largest buffer; with two channels
+        // only the single-channel presets apply. In Roll mode there is no
+        // finite window, so no time-range steps are offered.
+        QList<double> steps;
         QList<double> windows;
-        unsigned recordLength = getRecordLength();
-        if (recordLength != UINT_MAX) {
-            windows.reserve(steps.size());
-            for (double rate : steps) windows << recordLength / rate;
-            std::sort(windows.begin(), windows.end());
-            windows.erase(std::unique(windows.begin(), windows.end()), windows.end());
+        auto addPresets = [&](const ControlSamplerateLimits *lims, unsigned bufferId) {
+            double divider = specification->bufferDividers[bufferId];
+            unsigned recLen = lims->recordLengths[bufferId];
+            for (double preset : presetSamplerates(specification, lims)) {
+                steps << preset / divider;
+                if (recLen != UINT_MAX) windows << recLen / (preset / divider);
+            }
+        };
+        if (controlsettings.usedChannels <= 1) {
+            addPresets(&specification->samplerate.multi, maxRecordLengthId(&specification->samplerate.multi));
+            addPresets(&specification->samplerate.single, maxRecordLengthId(&specification->samplerate.single));
+        } else {
+            addPresets(&specification->samplerate.single, controlsettings.recordLengthId);
         }
+        std::sort(steps.begin(), steps.end());
+        steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+        std::sort(windows.begin(), windows.end());
+        windows.erase(std::unique(windows.begin(), windows.end()), windows.end());
+        if (getRecordLength() == UINT_MAX) windows.clear();
+        emit samplerateLimitsChanged(steps.first(), steps.last());
+        emit samplerateStepsChanged(steps);
         emit timeRangeStepsChanged(windows);
     }
 }
@@ -1104,9 +1063,14 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
             return Dso::ErrorCode::NONE;
         }
     } else {
-        unsigned sampleId;
-        for (sampleId = 0; sampleId < specification->fixedSampleRates.size() - 1; ++sampleId)
-            if (specification->fixedSampleRates[sampleId].samplerate == samplerate) break;
+        unsigned sampleId = specification->fixedSampleRates.size() - 1;
+        for (unsigned id = 0; id < specification->fixedSampleRates.size(); ++id) {
+            if (specification->fixedSampleRates[id].samplerate >= samplerate) {
+                sampleId = id;
+                break;
+            }
+        }
+        samplerate = specification->fixedSampleRates[sampleId].samplerate;
         modifyCommand<ControlSetTimeDIV>(ControlCode::CONTROL_SETTIMEDIV)
             ->setDiv(specification->fixedSampleRates[sampleId].id);
         controlsettings.samplerate.current = samplerate;
