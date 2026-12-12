@@ -37,9 +37,6 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     this->timebaseLabel = new QLabel(tr("Time range"));
     this->timeRangeComboBox = new QComboBox();
 
-    this->frequencybaseLabel = new QLabel(tr("Frequency range"));
-    this->frequencyRangeComboBox = new QComboBox();
-
     this->recordLengthLabel = new QLabel(tr("Record length"));
     this->recordLengthComboBox = new QComboBox();
 
@@ -48,6 +45,9 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     for (Dso::GraphFormat format: Dso::GraphFormatEnum)
         this->formatComboBox->addItem(Dso::graphFormatString(format));
 
+    this->frequencybaseLabel = new QLabel(tr("Frequency range"));
+    this->frequencyRangeComboBox = new QComboBox();
+
     this->dockLayout = new QGridLayout();
     this->dockLayout->setColumnMinimumWidth(0, 64);
     this->dockLayout->setColumnStretch(1, 1);
@@ -55,12 +55,12 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     this->dockLayout->addWidget(this->samplerateComboBox, 0, 1);
     this->dockLayout->addWidget(this->timebaseLabel, 1, 0);
     this->dockLayout->addWidget(this->timeRangeComboBox, 1, 1);
-    this->dockLayout->addWidget(this->frequencybaseLabel, 2, 0);
-    this->dockLayout->addWidget(this->frequencyRangeComboBox, 2, 1);
-    this->dockLayout->addWidget(this->recordLengthLabel, 3, 0);
-    this->dockLayout->addWidget(this->recordLengthComboBox, 3, 1);
-    this->dockLayout->addWidget(this->formatLabel, 4, 0);
-    this->dockLayout->addWidget(this->formatComboBox, 4, 1);
+    this->dockLayout->addWidget(this->recordLengthLabel, 2, 0);
+    this->dockLayout->addWidget(this->recordLengthComboBox, 2, 1);
+    this->dockLayout->addWidget(this->formatLabel, 3, 0);
+    this->dockLayout->addWidget(this->formatComboBox, 3, 1);
+    this->dockLayout->addWidget(this->frequencybaseLabel, 4, 0);
+    this->dockLayout->addWidget(this->frequencyRangeComboBox, 4, 1);
 
     this->dockWidget = new QWidget();
     SetupDockWidget(this, dockWidget, dockLayout);
