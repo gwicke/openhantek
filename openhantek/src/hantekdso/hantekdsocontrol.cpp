@@ -565,6 +565,22 @@ std::vector<unsigned char> HantekDsoControl::getSamples(unsigned &previousSample
 void HantekDsoControl::convertRawDataToSamples(const std::vector<unsigned char> &rawData) {
     const size_t totalSampleCount = (specification->sampleSize > 8) ? rawData.size() / 2 : rawData.size();
 
+    // TEMPORARY diagnostic for fast-rate trigger alignment: log the device
+    // trigger point and the configured pretrigger in interleaved samples.
+    // In steady triggering, (trigger index - rotation) must equal the
+    // pretrigger count; comparing point against totalSampleCount/local rate
+    // across mode switches identifies the firmware's counting units.
+    if (isFastRate()) {
+        static int diagCount = 0;
+        if (++diagCount <= 30 || diagCount % 60 == 0) {
+            double preInterleaved = controlsettings.trigger.position * controlsettings.samplerate.current;
+            qWarning() << "FASTRATE-DIAG point=" << controlsettings.trigger.point
+                       << "total=" << totalSampleCount << "rate=" << controlsettings.samplerate.current
+                       << "recLen=" << getRecordLength() << "posSec=" << controlsettings.trigger.position
+                       << "preInterleaved=" << preInterleaved << "rawBytes=" << rawData.size();
+        }
+    }
+
     QWriteLocker locker(&result.lock);
     result.samplerate = controlsettings.samplerate.current;
     result.append = isRollMode();
@@ -1540,6 +1556,12 @@ Dso::ErrorCode HantekDsoControl::setPretriggerPosition(double position) {
     // would mix units with the recordLength term below.
     double positionSamples = position * controlsettings.samplerate.current;
     unsigned recordLength = getRecordLength();
+    if (isFastRate()) {
+        static int diagCount = 0;
+        if (++diagCount <= 15)
+            qWarning() << "FASTRATE-DIAG-ENC posSec=" << position << "posSamples=" << positionSamples
+                       << "recordLength=" << recordLength << "rate=" << controlsettings.samplerate.current;
+    }
 
     switch (specification->cmdSetPretrigger) {
     case BulkCode::SETTRIGGERANDSAMPLERATE: {
