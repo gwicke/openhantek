@@ -375,6 +375,10 @@ class HantekDsoControl : public QObject {
     void samplerateSet(int mode, QList<double> sampleSteps);
     /// The achievable samplerates of the active limits, for spinbox stepping
     void samplerateStepsChanged(const QList<double> &sampleSteps);
+    /// Exact time windows (recordLength/rate) for the active buffer, ascending;
+    /// empty in Roll mode. The displayed time scale is window/DIVS_TIME so the
+    /// full capture fills the screen.
+    void timeRangeStepsChanged(const QList<double> &windows);
 
     void recordLengthChanged(unsigned long duration); ///< The record length has changed
     void recordTimeChanged(double duration);          ///< The record time duration has changed

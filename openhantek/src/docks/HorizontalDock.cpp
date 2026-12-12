@@ -35,11 +35,11 @@ HorizontalDock::HorizontalDock(DsoSettingsScope *scope, QWidget *parent, Qt::Win
     this->samplerateSiSpinBox->setMaximum(1e8);
     this->samplerateSiSpinBox->setUnitPostfix("/s");
 
-    timebaseSteps << 1.0 << 2.0 << 4.0 << 10.0;
-
     this->timebaseLabel = new QLabel(tr("Time range"));
     this->timebaseSiSpinBox = new SiSpinBox(UNIT_SECONDS);
-    this->timebaseSiSpinBox->setSteps(timebaseSteps);
+    // Default (Roll/free) stepping; replaced by exact buffer/rate windows via
+    // setTimeRangeSteps() once the device limits are known.
+    this->timebaseSiSpinBox->setSteps(QList<double>() << 1.0 << 2.0 << 4.0 << 10.0);
     this->timebaseSiSpinBox->setMinimum(1e-9);
     this->timebaseSiSpinBox->setMaximum(3.6e3);
 
@@ -109,18 +109,31 @@ void HorizontalDock::setSamplerate(double samplerate) {
 
 double HorizontalDock::setTimebase(double timebase) {
     // Spinbox presents the full horizontal window, not the per-division step.
-    timebase *= DIVS_TIME;
+    // The value is set exactly: callers pass recordTime/DIVS_TIME, so the full
+    // capture fills the screen. (In Roll mode this remains a free scale.)
     QSignalBlocker blocker(timebaseSiSpinBox);
-    // timebaseSteps are repeated in each decade
-    double decade = pow(10, floor(log10(timebase)));
-    double vNorm = timebase / decade;
-    for (int i = 0; i < timebaseSteps.size() - 1; ++i) {
-        if (timebaseSteps.at(i) <= vNorm && vNorm < timebaseSteps.at(i + 1)) {
-            timebaseSiSpinBox->setValue(decade * timebaseSteps.at(i));
-            break;
-        }
+    double timeRange = timebase * DIVS_TIME;
+    if (timeRangeSteps.isEmpty()) {
+        timebaseSiSpinBox->setValue(timeRange);
+    } else {
+        // Show the nearest exact window for this buffer/rate combination.
+        double nearest = timeRangeSteps.first();
+        for (double step : timeRangeSteps)
+            if (fabs(step - timeRange) < fabs(nearest - timeRange)) nearest = step;
+        timebaseSiSpinBox->setValue(nearest);
     }
-    return timebaseSiSpinBox->value();
+    return timebaseSiSpinBox->value() / DIVS_TIME;
+}
+
+void HorizontalDock::setTimeRangeSteps(const QList<double> &windows) {
+    timeRangeSteps = windows;
+    QSignalBlocker blocker(timebaseSiSpinBox);
+    timebaseSiSpinBox->setMode(windows.isEmpty() ? 0 : 1);
+    if (!windows.isEmpty()) {
+        timebaseSiSpinBox->setSteps(windows);
+        timebaseSiSpinBox->setMinimum(windows.first());
+        timebaseSiSpinBox->setMaximum(windows.last());
+    }
 }
 
 int addRecordLength(QComboBox *recordLengthComboBox, unsigned recordLength) {
@@ -180,16 +193,16 @@ void HorizontalDock::setSamplerateLimits(double minimum, double maximum) {
 }
 
 void HorizontalDock::setSamplerateSteps(int mode, QList<double> steps) {
-    // Assume that method is invoked for fixed samplerate devices only
     QSignalBlocker samplerateBlocker(samplerateSiSpinBox);
     samplerateSiSpinBox->setMode(mode);
     samplerateSiSpinBox->setSteps(steps);
-    samplerateSiSpinBox->setMinimum(steps.first());
-    samplerateSiSpinBox->setMaximum(steps.last());
-    // Make reasonable adjustments to the timebase spinbox
-    QSignalBlocker timebaseBlocker(timebaseSiSpinBox);
-    timebaseSiSpinBox->setMinimum(pow(10, floor(log10(1.0 / steps.last()))));
-    timebaseSiSpinBox->setMaximum(pow(10, ceil(log10(8192.0 / (steps.first() * 10)))));
+    // Spectrum full span is exactly the samplerate (N bins x rate/N), so the
+    // same rates are the exact frequency-range steps.
+    QSignalBlocker frequencyBlocker(frequencybaseSiSpinBox);
+    frequencybaseSiSpinBox->setMode(mode);
+    frequencybaseSiSpinBox->setSteps(steps);
+    // Min/max are owned by setSamplerateLimits() (true device limits); the
+    // step list only governs stepping, exactly as for the time range.
 }
 
 /// \brief Called when the frequencybase spinbox changes its value.

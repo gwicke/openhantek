@@ -147,9 +147,9 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
 
     connect(dsoControl, &HantekDsoControl::recordTimeChanged,
             [this, settings, horizontalDock, dsoControl](double duration) {
-                if (settings->scope.horizontal.samplerateSource == DsoSettingsScopeHorizontal::Samplerrate &&
-                    settings->scope.horizontal.recordLength != UINT_MAX) {
-                    // The samplerate was set, let's adapt the timebase accordingly
+                if (settings->scope.horizontal.recordLength != UINT_MAX) {
+                    // The full capture must fill the screen: the time scale is
+                    // derived from the exact record time, never vice versa.
                     settings->scope.horizontal.timebase = horizontalDock->setTimebase(duration / DIVS_TIME);
                 }
 
@@ -244,6 +244,8 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
             &HorizontalDock::setSamplerateLimits);
     connect(dsoControl, &HantekDsoControl::samplerateSet, horizontalDock,
             [horizontalDock](int mode, const QList<double> &steps) { horizontalDock->setSamplerateSteps(mode, steps); });
+    connect(dsoControl, &HantekDsoControl::timeRangeStepsChanged, horizontalDock,
+            [horizontalDock](const QList<double> &windows) { horizontalDock->setTimeRangeSteps(windows); });
     connect(dsoControl, &HantekDsoControl::samplerateStepsChanged, horizontalDock,
             [horizontalDock](const QList<double> &steps) { horizontalDock->setSamplerateSteps(steps); });
 

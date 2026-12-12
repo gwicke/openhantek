@@ -59,8 +59,11 @@ class HorizontalDock : public QDockWidget {
     /// \param mode The mode value the spin box should accept.
     /// \param steps The steps value the spin box should accept.
     void setSamplerateSteps(int mode, QList<double> sampleSteps);
-    /// rief Offer the achievable samplerates as spinbox steps (mode 1).
+    /// \brief Offer the achievable samplerates as spinbox steps (mode 1).
     void setSamplerateSteps(const QList<double> &sampleSteps);
+    /// \brief Offer the exact time windows (recordLength/rate) as time-range steps.
+    /// \param windows Ascending full-window durations for the active buffer.
+    void setTimeRangeSteps(const QList<double> &windows);
 
   protected:
     void closeEvent(QCloseEvent *event);
@@ -80,7 +83,7 @@ class HorizontalDock : public QDockWidget {
                                        /// interpreted and shown
 
     DsoSettingsScope *scope; ///< The settings provided by the parent class
-    QList<double> timebaseSteps;     ///< Steps for the timebase spinbox
+    QList<double> timeRangeSteps;  ///< Exact time windows for the active buffer (s)
 
     QStringList formatStrings; ///< Strings for the formats
 

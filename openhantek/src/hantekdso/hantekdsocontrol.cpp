@@ -951,6 +951,35 @@ void HantekDsoControl::restoreTargets() {
         this->setRecordTime();
 }
 
+/// \brief All samplerates the active limits can actually produce at the current
+/// buffer divider, sorted ascending. Mirrors the downsampler encoding of
+/// getBestSamplerate()/updateSamplerate() per protocol family - derived only
+/// from the model's ControlSpecification, never per-model values. The device
+/// does not report these; they are hard-coded per model in models/model*.cpp.
+static QList<double> achievableSamplerates(const Dso::ControlSpecification *specification,
+                                           const ControlSamplerateLimits *limits, double bufferDivider) {
+    QList<double> rates;
+    if (specification->isFixedSamplerateDevice) {
+        for (auto &v : specification->fixedSampleRates) rates << v.samplerate;
+    } else {
+        rates << limits->max / bufferDivider;
+        if (specification->cmdSetSamplerate == BulkCode::SETTRIGGERANDSAMPLERATE) {
+            // Samplerate IDs base, base/2, base/5, then even downsamplers >= 6
+            rates << limits->base / bufferDivider << limits->base / 2.0 / bufferDivider
+                  << limits->base / 5.0 / bufferDivider;
+            for (unsigned d = 6; d <= limits->maxDownsampler; d += 2)
+                rates << limits->base / d / bufferDivider;
+        } else {
+            // 5200/2250: every integer downsampler
+            for (unsigned d = 1; d <= limits->maxDownsampler; ++d)
+                rates << limits->base / d / bufferDivider;
+        }
+    }
+    std::sort(rates.begin(), rates.end());
+    rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
+    return rates;
+}
+
 /// \brief Index of the largest (non-Roll) record length of the given limits.
 static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
     unsigned largest = 0;
@@ -974,6 +1003,16 @@ void HantekDsoControl::updateSamplerateLimits() {
         QList<double> sampleSteps;
         for (auto &v : specification->fixedSampleRates) { sampleSteps << v.samplerate; }
         emit samplerateSet(1, sampleSteps);
+
+        // Exact time windows for the (single) finite buffer: recordLength/rate.
+        QList<double> windows;
+        unsigned recordLength = getRecordLength();
+        if (recordLength != UINT_MAX) {
+            for (double rate : sampleSteps) windows << recordLength / rate;
+            std::sort(windows.begin(), windows.end());
+        }
+        emit timeRangeStepsChanged(windows);
+        emit samplerateStepsChanged(sampleSteps);
     } else {
         // Works only if the minimum samplerate for normal mode is lower than for fast
         // rate mode, which is the case for all models
@@ -984,25 +1023,23 @@ void HantekDsoControl::updateSamplerateLimits() {
         emit samplerateLimitsChanged(min / specification->bufferDividers[controlsettings.recordLengthId],
                                      max / specification->bufferDividers[controlsettings.recordLengthId]);
 
-        // Offer the rates the selected limits can actually produce as spinbox
-        // steps (max, base, base/2, base/5, then even downsamplers). The 1-2-5-10
-        // stepping alone skips e.g. 75 MS/s (DSO-2150 single/max) and 150 MS/s.
-        QList<double> steps;
-        const auto *limits = controlsettings.samplerate.limits;
-        double divider = specification->bufferDividers[controlsettings.recordLengthId];
-        if (limits->max > limits->base) steps << limits->max / divider;
-        steps << limits->base / divider;
-        if (specification->cmdSetSamplerate == BulkCode::SETTRIGGERANDSAMPLERATE) {
-            steps << limits->base / 2.0 / divider << limits->base / 5.0 / divider;
-            for (unsigned d = 6; d <= 20; d += 2) steps << limits->base / d / divider;
-        } else {
-            steps << limits->base / 2.0 / divider << limits->base / 4.0 / divider
-                  << limits->base / 5.0 / divider << limits->base / 8.0 / divider
-                  << limits->base / 10.0 / divider;
-        }
-        std::sort(steps.begin(), steps.end());
-        steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+        // Offer exactly the rates/windows this buffer can produce (see
+        // achievableSamplerates): spinbox steps, and the time-range steps
+        // recordLength/rate for the current (finite) record length. In Roll
+        // mode there is no finite window, so no time-range steps are offered.
+        QList<double> steps = achievableSamplerates(specification, controlsettings.samplerate.limits,
+                                                    specification->bufferDividers[controlsettings.recordLengthId]);
         emit samplerateStepsChanged(steps);
+
+        QList<double> windows;
+        unsigned recordLength = getRecordLength();
+        if (recordLength != UINT_MAX) {
+            windows.reserve(steps.size());
+            for (double rate : steps) windows << recordLength / rate;
+            std::sort(windows.begin(), windows.end());
+            windows.erase(std::unique(windows.begin(), windows.end()), windows.end());
+        }
+        emit timeRangeStepsChanged(windows);
     }
 }
 
@@ -1014,6 +1051,8 @@ Dso::ErrorCode HantekDsoControl::setRecordLength(unsigned index) {
     restoreTargets();
     setPretriggerPosition(controlsettings.trigger.position);
 
+    // Buffer size changed at constant divider: refresh exact rate/window steps.
+    updateSamplerateLimits();
     emit recordLengthChanged(getRecordLength());
     return Dso::ErrorCode::NONE;
 }
