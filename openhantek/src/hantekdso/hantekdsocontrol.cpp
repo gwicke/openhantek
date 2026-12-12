@@ -1002,9 +1002,11 @@ static QList<RateWindowCombination> rateWindowCombinations(const Dso::ControlSpe
     } else {
         addLimits(single);
     }
+    // Dedupe by window, keeping the highest rate for each window: sort by
+    // rate descending so the fastest combination is kept first, then
+    // restore ascending order for the returned list.
     std::sort(combos.begin(), combos.end(),
-              [](const RateWindowCombination &a, const RateWindowCombination &b) { return a.rate < b.rate; });
-    // Dedupe by window, keeping the highest rate for each window.
+              [](const RateWindowCombination &a, const RateWindowCombination &b) { return a.rate > b.rate; });
     QList<RateWindowCombination> deduped;
     for (auto &combo : combos) {
         bool duplicate = false;
