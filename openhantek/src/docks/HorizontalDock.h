@@ -49,20 +49,12 @@ class HorizontalDock : public QDockWidget {
     /// \brief Updates the available record lengths in the combo box.
     /// \param recordLengths The available record lengths for the combo box.
     void setAvailableRecordLengths(const std::vector<unsigned> &recordLengths);
-    /// \brief (Retained for signal compatibility; the drop-down items
-    /// themselves define the available range, so this is a no-op.)
-    void setSamplerateLimits(double minimum, double maximum);
-    /// \brief Rebuild the samplerate/frequency drop-downs from preset rates.
-    /// \param mode Unused (kept for the fixed-device samplerateSet signal).
-    /// \param steps Ascending preset samplerates in S/s.
-    /// \param steps The steps value the spin box should accept.
-    void setSamplerateSteps(int mode, QList<double> sampleSteps);
-    /// \brief Offer the achievable samplerates as drop-down entries.
-    void setSamplerateSteps(const QList<double> &sampleSteps);
-    /// \brief Offer the exact time windows (recordLength/rate) as drop-down entries.
-    /// \param windows Ascending full-window durations for the active buffer;
-    /// empty in Roll mode (combo becomes editable for a free scale).
-    void setTimeRangeSteps(const QList<double> &windows);
+    /// \brief Rebuild the rate/time/frequency drop-downs from the device's
+    /// combination list. \param rates Paired samplerates, rate ascending;
+    /// \param windows Paired full windows (same order), empty in Roll mode
+    /// (time combo then becomes editable for a free scale). Entries carry
+    /// their combination index as item data; selections emit that index.
+    void setCombinations(const QList<double> &rates, const QList<double> &windows);
 
   protected:
     void closeEvent(QCloseEvent *event);
@@ -82,7 +74,8 @@ class HorizontalDock : public QDockWidget {
                                        /// interpreted and shown
 
     DsoSettingsScope *scope; ///< The settings provided by the parent class
-    QList<double> timeRangeSteps;  ///< Exact time windows for the active buffer (s)
+    QList<double> combinationRates;   ///< Paired combination samplerates, ascending
+    QList<double> combinationWindows; ///< Paired combination windows (empty in Roll mode)
 
     QStringList formatStrings; ///< Strings for the formats
 
@@ -96,8 +89,8 @@ class HorizontalDock : public QDockWidget {
 
   signals:
     void frequencybaseChanged(double frequencybase);      ///< The frequencybase has been changed
-    void samplerateChanged(double samplerate);            ///< The samplerate has been changed
-    void timebaseChanged(double timebase);                ///< The timebase has been changed
+    void combinationSelected(int index, bool byDuration); ///< Combination selected by index
+    void timebaseChanged(double timebase);                ///< Free (Roll) timebase typed in
     void recordLengthChanged(unsigned long recordLength); ///< The recordd length has been changed
     void formatChanged(Dso::GraphFormat format);          ///< The viewing format has been changed
 };

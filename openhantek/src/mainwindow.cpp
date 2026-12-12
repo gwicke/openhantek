@@ -133,10 +133,14 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
     statusBar()->hide();
 
     // Connect signals to DSO controller and widget
-    connect(horizontalDock, &HorizontalDock::samplerateChanged, [dsoControl, this]() {
-        dsoControl->setSamplerate(mSettings->scope.horizontal.samplerate);
+    // Preset selections travel by combination index (dock already mirrored
+    // the paired rate/timebase into scope for the widget).
+    connect(horizontalDock, &HorizontalDock::combinationSelected, [dsoControl, this](int index, bool byDuration) {
+        dsoControl->setCombination(index, byDuration);
         this->dsoWidget->updateSamplerate(mSettings->scope.horizontal.samplerate);
+        this->dsoWidget->updateTimebase(mSettings->scope.horizontal.timebase);
     });
+    // Roll-mode free scale typed into the editable time drop-down.
     connect(horizontalDock, &HorizontalDock::timebaseChanged, [dsoControl, this]() {
         dsoControl->setRecordTime(mSettings->scope.horizontal.timebase * DIVS_TIME);
         this->dsoWidget->updateTimebase(mSettings->scope.horizontal.timebase);
@@ -244,14 +248,8 @@ MainWindow::MainWindow(HantekDsoControl *dsoControl, DsoSettings *settings, Expo
     // buffer, incl. forced-largest on rate/time changes and Roll restores.
     connect(dsoControl, &HantekDsoControl::recordLengthChanged, horizontalDock,
             [horizontalDock](unsigned long recordLength) { horizontalDock->setRecordLength((unsigned)recordLength); });
-    connect(dsoControl, &HantekDsoControl::samplerateLimitsChanged, horizontalDock,
-            &HorizontalDock::setSamplerateLimits);
-    connect(dsoControl, &HantekDsoControl::samplerateSet, horizontalDock,
-            [horizontalDock](int mode, const QList<double> &steps) { horizontalDock->setSamplerateSteps(mode, steps); });
-    connect(dsoControl, &HantekDsoControl::timeRangeStepsChanged, horizontalDock,
-            [horizontalDock](const QList<double> &windows) { horizontalDock->setTimeRangeSteps(windows); });
-    connect(dsoControl, &HantekDsoControl::samplerateStepsChanged, horizontalDock,
-            [horizontalDock](const QList<double> &steps) { horizontalDock->setSamplerateSteps(steps); });
+    connect(dsoControl, &HantekDsoControl::combinationsChanged, horizontalDock,
+            &HorizontalDock::setCombinations);
 
     connect(ui->actionOpen, &QAction::triggered, [this]() {
         QString fileName = QFileDialog::getOpenFileName(this, tr("Open file"), "", tr("Settings (*.ini)"));

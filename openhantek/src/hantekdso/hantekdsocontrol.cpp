@@ -36,8 +36,8 @@ static unsigned maxRecordLengthId(const ControlSamplerateLimits *limits) {
 void HantekDsoControl::enableSampling(bool enabled) {
     sampling = enabled;
 
-    // Emit signals for initial settings
-    emit availableRecordLengthsChanged(controlsettings.samplerate.limits->recordLengths);
+    // Emit signals for initial settings (updateSamplerateLimits also emits
+    // the active limit set's record lengths)
     updateSamplerateLimits();
     emit recordLengthChanged(getRecordLength());
     if (!isRollMode()) emit recordTimeChanged((double)getRecordLength() / controlsettings.samplerate.current);
@@ -950,7 +950,7 @@ unsigned HantekDsoControl::updateSamplerate(unsigned downsampler, bool fastRate)
 
     // Emit signals for changed settings
     if (fastRateChanged) {
-        emit availableRecordLengthsChanged(controlsettings.samplerate.limits->recordLengths);
+        // (record lengths + combinations are re-emitted by updateSamplerateLimits)
         // Limits changed: refresh samplerate min/max and the exact rate/window
         // step lists for the new limits (otherwise the spinboxes keep the old
         // limits' range, e.g. topping out at the single-channel max).
@@ -1039,42 +1039,37 @@ void HantekDsoControl::useLargestRecordLength() {
 }
 
 void HantekDsoControl::updateSamplerateLimits() {
-    if (specification->isFixedSamplerateDevice) {
-        QList<double> sampleSteps;
-        for (auto &v : specification->fixedSampleRates) { sampleSteps << v.samplerate; }
-        emit samplerateSet(1, sampleSteps);
+    // Record lengths belong to the active limit set (e.g. the 64k interleaved
+    // buffer exists only in single-channel/multi limits): re-emit them here
+    // so the GUI never offers another mode's buffer sizes. (Previously this
+    // was only emitted on an internal fastRate flip inside updateSamplerate,
+    // which the setChannelUsed() path bypasses by setting limits directly -
+    // leaving e.g. the 64k entry selectable in dual-channel mode.)
+    emit availableRecordLengthsChanged(controlsettings.samplerate.limits->recordLengths);
 
-        // Exact time windows for the (single) finite buffer: recordLength/rate.
-        QList<double> windows;
+    QList<double> rates;
+    QList<double> windows;
+    if (specification->isFixedSamplerateDevice) {
+        for (auto &v : specification->fixedSampleRates) rates << v.samplerate;
         unsigned recordLength = getRecordLength();
         if (recordLength != UINT_MAX) {
-            for (double rate : sampleSteps) windows << recordLength / rate;
-            std::sort(windows.begin(), windows.end());
+            for (double rate : rates) windows << recordLength / rate;
         }
-        emit timeRangeStepsChanged(windows);
-        emit samplerateStepsChanged(sampleSteps);
     } else {
-        // Works only if the minimum samplerate for normal mode is lower than for fast
-        // rate mode, which is the case for all models
         // Both selectors walk one shared combination list for the active
         // buffer(s): rates ascending, windows descending, strictly paired.
         QList<RateWindowCombination> combos = rateWindowCombinations(
             specification, &specification->samplerate.single, &specification->samplerate.multi,
             controlsettings.usedChannels <= 1);
-        QList<double> steps;
-        QList<double> windows;
-        steps.reserve(combos.size());
+        rates.reserve(combos.size());
         windows.reserve(combos.size());
         for (auto &combo : combos) {
-            steps << combo.rate;
+            rates << combo.rate;
             windows << combo.window;
         }
-        std::sort(windows.begin(), windows.end());
         if (getRecordLength() == UINT_MAX) windows.clear(); // Roll: free scale
-        emit samplerateLimitsChanged(steps.first(), steps.last());
-        emit samplerateStepsChanged(steps);
-        emit timeRangeStepsChanged(windows);
     }
+    emit combinationsChanged(rates, windows);
 }
 
 Dso::ErrorCode HantekDsoControl::setRecordLength(unsigned index) {
@@ -1087,6 +1082,49 @@ Dso::ErrorCode HantekDsoControl::setRecordLength(unsigned index) {
 
     emit recordLengthChanged(getRecordLength());
     return Dso::ErrorCode::NONE;
+}
+
+Dso::ErrorCode HantekDsoControl::applyCombinationIndex(int index) {
+    QList<RateWindowCombination> combos = rateWindowCombinations(
+        specification, &specification->samplerate.single, &specification->samplerate.multi,
+        controlsettings.usedChannels <= 1);
+    if (index < 0 || index >= combos.size()) return Dso::ErrorCode::PARAMETER;
+    const RateWindowCombination &combo = combos[index];
+
+    if (controlsettings.samplerate.limits != combo.limits) controlsettings.samplerate.limits = combo.limits;
+    if (controlsettings.recordLengthId != combo.recordLengthId) updateRecordLength(combo.recordLengthId);
+    assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
+
+    bool fastRate = combo.limits == &specification->samplerate.multi;
+    unsigned downsampler = presetDownsampler(
+        combo.limits, combo.rate * specification->bufferDividers[combo.recordLengthId]);
+    if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX) return Dso::ErrorCode::PARAMETER;
+    emit recordLengthChanged(getRecordLength());
+    return Dso::ErrorCode::NONE;
+}
+
+Dso::ErrorCode HantekDsoControl::setCombination(int index, bool byDuration) {
+    if (!device->isConnected()) return Dso::ErrorCode::CONNECTION;
+
+    if (specification->isFixedSamplerateDevice) {
+        // Fixed table, ascending rates: delegate to the value paths with the
+        // exact table entry (their internal snapping is the identity on it).
+        if (index < 0 || index >= (int)specification->fixedSampleRates.size()) return Dso::ErrorCode::PARAMETER;
+        double rate = specification->fixedSampleRates[index].samplerate;
+        if (byDuration)
+            return setRecordTime((double)getRecordLength() / rate);
+        return setSamplerate(rate);
+    }
+
+    QList<RateWindowCombination> combos = rateWindowCombinations(
+        specification, &specification->samplerate.single, &specification->samplerate.multi,
+        controlsettings.usedChannels <= 1);
+    if (index < 0 || index >= combos.size()) return Dso::ErrorCode::PARAMETER;
+    controlsettings.samplerate.target.samplerate = combos[index].rate;
+    controlsettings.samplerate.target.duration = combos[index].window;
+    controlsettings.samplerate.target.samplerateSet =
+        byDuration ? ControlSettingsSamplerateTarget::Duration : ControlSettingsSamplerateTarget::Samplerrate;
+    return applyCombinationIndex(index);
 }
 
 Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
@@ -1118,30 +1156,19 @@ Dso::ErrorCode HantekDsoControl::setSamplerate(double samplerate) {
             return Dso::ErrorCode::NONE;
         }
 
-        // Walk the shared combination list: smallest rate >= requested
-        // (clamped to the fastest combination), applied wholesale - its
-        // limits, its (largest) buffer and its exact rate.
+        // Snap the requested rate to a combination index (smallest rate >=
+        // requested, clamped to the fastest) and apply it wholesale.
         QList<RateWindowCombination> combos = rateWindowCombinations(
             specification, &specification->samplerate.single, &specification->samplerate.multi,
             controlsettings.usedChannels <= 1);
-        const auto *combo = &combos.last();
-        for (auto &candidate : combos) {
-            if (candidate.rate >= samplerate) {
-                combo = &candidate;
+        int index = combos.size() - 1;
+        for (int i = 0; i < combos.size(); ++i) {
+            if (combos[i].rate >= samplerate) {
+                index = i;
                 break;
             }
         }
-        if (controlsettings.samplerate.limits != combo->limits) controlsettings.samplerate.limits = combo->limits;
-        if (controlsettings.recordLengthId != combo->recordLengthId) updateRecordLength(combo->recordLengthId);
-        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
-
-        bool fastRate = combo->limits == &specification->samplerate.multi;
-        unsigned downsampler = presetDownsampler(combo->limits, combo->rate *
-                                   specification->bufferDividers[combo->recordLengthId]);
-        if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
-            return Dso::ErrorCode::PARAMETER;
-        emit recordLengthChanged(getRecordLength());
-        return Dso::ErrorCode::NONE;
+        return applyCombinationIndex(index);
     } else {
         unsigned sampleId = specification->fixedSampleRates.size() - 1;
         for (unsigned id = 0; id < specification->fixedSampleRates.size(); ++id) {
@@ -1200,29 +1227,19 @@ Dso::ErrorCode HantekDsoControl::setRecordTime(double duration) {
         QList<RateWindowCombination> combos = rateWindowCombinations(
             specification, &specification->samplerate.single, &specification->samplerate.multi,
             controlsettings.usedChannels <= 1);
-        // Combos are ordered by rate ascending (window descending): start
-        // from the longest window (clamp target) and keep the shortest
-        // window that is still >= the requested one.
-        // The dock round-trips the window through timebase = window/DIVS_TIME
-        // and back (xDIVS), which can land a rounding step above the exact
-        // list value; a 1e-9 relative tolerance (far below the >= 20% spacing
-        // between combinations) keeps an exact pick from snapping up one
-        // combination - which made shortening the window by one step a no-op.
-        const auto *combo = &combos.first();
-        for (auto &candidate : combos) {
-            if (candidate.window >= duration * (1.0 - 1e-9) && candidate.window < combo->window) combo = &candidate;
+        // Snap the requested duration to a combination index: shortest
+        // window >= requested (clamped to the longest combination). Exact
+        // comparison - GUI selections use setCombination() by index and
+        // never round-trip floats through timebase = window/DIVS_TIME.
+        int index = 0;
+        double bestWindow = combos.first().window;
+        for (int i = 0; i < combos.size(); ++i) {
+            if (combos[i].window >= duration && combos[i].window < bestWindow) {
+                index = i;
+                bestWindow = combos[i].window;
+            }
         }
-        if (controlsettings.samplerate.limits != combo->limits) controlsettings.samplerate.limits = combo->limits;
-        if (controlsettings.recordLengthId != combo->recordLengthId) updateRecordLength(combo->recordLengthId);
-        assert(!isRollMode()); // explicit rate/window changes default to the longest buffer
-
-        bool fastRate = combo->limits == &specification->samplerate.multi;
-        unsigned downsampler = presetDownsampler(combo->limits, combo->rate *
-                                   specification->bufferDividers[combo->recordLengthId]);
-        if (this->updateSamplerate(downsampler, fastRate) == UINT_MAX)
-            return Dso::ErrorCode::PARAMETER;
-        emit recordLengthChanged(getRecordLength());
-        return Dso::ErrorCode::NONE;
+        return applyCombinationIndex(index);
     } else {
         // For now - we go for the 10240 size sampling - the other seems not to be supported
         // Find highest samplerate using less than 10240 samples to obtain our duration.

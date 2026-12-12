@@ -202,6 +202,10 @@ class HantekDsoControl : public QObject {
     /// \param fastRate true, if one channel uses all buffers.
     /// \return The downsampling factor that has been set.
     unsigned updateSamplerate(unsigned downsampler, bool fastRate);
+    /// \brief Apply combination \param index of the current combination
+    /// list wholesale (limits, largest buffer, exact rate). Caller sets
+    /// the restore targets.
+    Dso::ErrorCode applyCombinationIndex(int index);
 
     /// \brief Restore the samplerate/timebase targets after divider updates.
     void restoreTargets();
@@ -268,6 +272,14 @@ class HantekDsoControl : public QObject {
     /// restore current record time.
     /// \return The record time duration that has been set, 0.0 on error.
     Dso::ErrorCode setRecordTime(double duration = 0.0);
+    /// \brief Applies combination \param index of the list last emitted via
+    /// combinationsChanged() (rate ascending), wholesale: its limits, its
+    /// largest buffer and its exact rate. GUI selections pass the index
+    /// directly - no float round-trips. \param byDuration records the
+    /// duration (instead of samplerate) as the restore target, matching
+    /// which selector was used.
+    /// \return The samplerate that has been set, 0.0 on error.
+    Dso::ErrorCode setCombination(int index, bool byDuration);
 
     /// \brief Enables/disables filtering of the given channel.
     /// \param channel The channel that should be set.
@@ -369,16 +381,11 @@ class HantekDsoControl : public QObject {
     void availableRecordLengthsChanged(const std::vector<unsigned> &recordLengths); ///< The available record
                                                                                     /// lengths, empty list for
 
-    /// The available samplerate range has changed
-    void samplerateLimitsChanged(double minimum, double maximum);
-    /// The available samplerate for fixed samplerate devices has changed
-    void samplerateSet(int mode, QList<double> sampleSteps);
-    /// The achievable samplerates of the active limits, for spinbox stepping
-    void samplerateStepsChanged(const QList<double> &sampleSteps);
-    /// Exact time windows (recordLength/rate) for the active buffer, ascending;
-    /// empty in Roll mode. The displayed time scale is window/DIVS_TIME so the
-    /// full capture fills the screen.
-    void timeRangeStepsChanged(const QList<double> &windows);
+    /// The selectable (samplerate, window) combinations changed. Both lists
+    /// are paired by index, ordered by rate ascending (windows descending);
+    /// windows is empty in Roll mode. Selections refer to entries by index
+    /// (see setCombination()).
+    void combinationsChanged(const QList<double> &rates, const QList<double> &windows);
 
     void recordLengthChanged(unsigned long duration); ///< The record length has changed
     void recordTimeChanged(double duration);          ///< The record time duration has changed
